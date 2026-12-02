@@ -11,9 +11,14 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioFormat
+import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.ToneGenerator
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -26,10 +31,14 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.Locale
+import kotlin.math.sqrt
 
 class CallService : Service() {
 
@@ -40,8 +49,15 @@ class CallService : Service() {
     private var lastNumber: String? = null
     private var tries = 0
 
-    override fun onBind(i: Intent?): IBinder? = null
+    @Volatile private var running = true
+    @Volatile private var paused = false
+    @Volatile private var speaking = false
+    @Volatile private var awaitUntil = 0L
 
+    private val YN_PROMPT = "haan, ha, na, nahi, utha lo, ok karo, thik hai, connect karo, rehne do, baad mein"
+    private val WAKE_PROMPT = "Victor, kisi ko call karo"
+
+    override fun onBind(i: Intent?): IBinder? = null
     override fun onStartCommand(i: Intent?, f: Int, id: Int) = START_STICKY
 
     override fun onCreate() {
@@ -50,11 +66,14 @@ class CallService : Service() {
         tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 tts?.language = Locale("hi", "IN")
+                tts?.setPitch(0.85f)
+                tts?.setSpeechRate(0.95f)
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(id: String?) {}
+                    override fun onStart(id: String?) { speaking = true }
                     @Deprecated("Deprecated in Java")
-                    override fun onError(id: String?) {}
+                    override fun onError(id: String?) { speaking = false }
                     override fun onDone(id: String?) {
+                        handler.postDelayed({ speaking = false }, 400)
                         if (id == "ask") handler.post { listen() }
                     }
                 })
@@ -65,6 +84,7 @@ class CallService : Service() {
             IntentFilter(TelephonyManager.ACTION_PHONE_STATE_CHANGED),
             ContextCompat.RECEIVER_EXPORTED
         )
+        Thread { try { wakeLoop() } catch (e: Exception) {} }.start()
     }
 
     private val receiver = object : BroadcastReceiver() {
@@ -73,20 +93,207 @@ class CallService : Service() {
             @Suppress("DEPRECATION")
             val num = i?.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)
             if (state == TelephonyManager.EXTRA_STATE_RINGING) {
+                paused = true
                 if (!num.isNullOrEmpty()) lastNumber = num
                 if (!busy) {
                     busy = true
                     tries = 0
-                    handler.postDelayed({ announce() }, 200)
+                    handler.postDelayed({ announce() }, 300)
                 }
-            } else {
+            } else if (state == TelephonyManager.EXTRA_STATE_OFFHOOK) {
+                paused = true
+                speaking = false
+                tts?.stop()
+            } else if (state == TelephonyManager.EXTRA_STATE_IDLE) {
+                paused = false
                 busy = false
                 lastNumber = null
-                handler.removeCallbacksAndMessages(null)
                 stopRecorder()
                 tts?.stop()
             }
         }
+    }
+
+    private fun playBeep() {
+        try {
+            val toneGen = ToneGenerator(AudioManager.STREAM_MUSIC, 100)
+            toneGen.startTone(ToneGenerator.TONE_CDMA_PIP, 150)
+        } catch (e: Exception) {}
+    }
+
+    private fun say(t: String) {
+        speaking = true
+        handler.post { tts?.speak(t, TextToSpeech.QUEUE_FLUSH, null, "say") }
+    }
+
+    private fun wakeLoop() {
+        val rate = 16000
+        val minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        var ar: AudioRecord? = null
+        val chunk = ShortArray(1600)
+        val pre = java.util.ArrayDeque<ShortArray>()
+        val clip = ByteArrayOutputStream()
+        var voiced = false
+        var quiet = 0
+        var total = 0
+
+        fun put(s: ShortArray, n: Int) {
+            val bb = ByteBuffer.allocate(n * 2).order(ByteOrder.LITTLE_ENDIAN)
+            for (k in 0 until n) bb.putShort(s[k])
+            clip.write(bb.array())
+            total += n
+        }
+
+        while (running) {
+            try {
+                if (paused || speaking || busy) {
+                    if (ar != null) {
+                        try { ar.stop() } catch (e: Exception) {}
+                        ar.release()
+                        ar = null
+                    }
+                    voiced = false; quiet = 0; total = 0; clip.reset(); pre.clear()
+                    Thread.sleep(300)
+                    continue
+                }
+                if (ar == null) {
+                    if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                        Thread.sleep(2000); continue
+                    }
+                    val a = AudioRecord(MediaRecorder.AudioSource.MIC, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, 16000))
+                    if (a.state != AudioRecord.STATE_INITIALIZED) { a.release(); Thread.sleep(1500); continue }
+                    a.startRecording()
+                    ar = a
+                }
+                val a = ar ?: continue
+                val n = a.read(chunk, 0, chunk.size)
+                if (n <= 0) continue
+                var sum = 0.0
+                for (k in 0 until n) sum += chunk[k].toDouble() * chunk[k]
+                val rms = sqrt(sum / n)
+
+                if (rms > 800) {
+                    if (!voiced) {
+                        voiced = true
+                        for (p in pre) put(p, p.size)
+                        pre.clear()
+                    }
+                    quiet = 0
+                    put(chunk, n)
+                } else if (voiced) {
+                    put(chunk, n)
+                    quiet++
+                } else {
+                    pre.addLast(chunk.copyOf(n))
+                    if (pre.size > 3) pre.removeFirst()
+                }
+
+                if (voiced && (quiet >= 7 || total > rate * 8)) {
+                    val pcm = clip.toByteArray()
+                    val len = total
+                    voiced = false; quiet = 0; total = 0; clip.reset()
+                    try { a.stop() } catch (e: Exception) {}
+                    a.release()
+                    ar = null
+                    if (len >= 5600) handleClip(pcm)
+                }
+            } catch (e: Exception) {
+                try { Thread.sleep(1000) } catch (x: Exception) {}
+            }
+        }
+        try { ar?.stop() } catch (e: Exception) {}
+        ar?.release()
+    }
+
+    private fun wav(pcm: ByteArray): ByteArray {
+        val h = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+        h.put("RIFF".toByteArray()); h.putInt(36 + pcm.size)
+        h.put("WAVE".toByteArray()); h.put("fmt ".toByteArray())
+        h.putInt(16); h.putShort(1); h.putShort(1)
+        h.putInt(16000); h.putInt(32000); h.putShort(2); h.putShort(16)
+        h.put("data".toByteArray()); h.putInt(pcm.size)
+        return h.array() + pcm
+    }
+
+    private fun hasWake(t: String): Boolean {
+        val s = t.lowercase()
+        return listOf("victor", "viktor", "विक्टर", "विकटर").any { s.contains(it) }
+    }
+
+    private fun handleClip(pcm: ByteArray) {
+        val k = getSharedPreferences("victor", MODE_PRIVATE).getString("groq", "") ?: ""
+        if (k.isEmpty()) return
+        val text = try { transcribe(wav(pcm), "a.wav", "audio/wav", k, WAKE_PROMPT) } catch (e: Exception) { "" }
+        if (text.isBlank()) return
+        val now = System.currentTimeMillis()
+        if (now < awaitUntil) {
+            awaitUntil = 0
+            runCommand(text, k)
+            return
+        }
+        if (!hasWake(text)) return
+        val names = try { extractNames(text, k) } catch (e: Exception) { emptyList() }
+        if (names.isNotEmpty()) {
+            runCommand(text, k, names)
+        } else {
+            awaitUntil = System.currentTimeMillis() + 15000
+            playBeep()
+            say("Yes Boss")
+        }
+    }
+
+    private fun runCommand(text: String, k: String, pre: List<String>? = null) {
+        val names = pre ?: try { extractNames(text, k) } catch (e: Exception) { emptyList() }
+        if (names.isEmpty()) { say("Samajh nahi aaya"); return }
+        var found: Pair<String, String>? = null
+        for (n in names) {
+            found = findContact(n)
+            if (found != null) break
+        }
+        val f = found
+        if (f == null) {
+            say("Contact nahi mila")
+        } else {
+            say("${f.first} ko call kar raha hoon")
+            handler.postDelayed({ placeCall(f.second) }, 2000)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun placeCall(number: String) {
+        try {
+            getSystemService(TelecomManager::class.java).placeCall(Uri.fromParts("tel", number, null), Bundle())
+        } catch (e: Exception) {}
+    }
+
+    private fun findContact(name: String): Pair<String, String>? {
+        if (name.isBlank()) return null
+        contentResolver.query(
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER),
+            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " LIKE ?",
+            arrayOf("%$name%"), null
+        )?.use {
+            if (it.moveToFirst()) return Pair(it.getString(0), it.getString(1))
+        }
+        return null
+    }
+
+    private fun extractNames(text: String, key: String): List<String> {
+        val c = URL("https://api.groq.com/openai/v1/chat/completions").openConnection() as HttpURLConnection
+        c.requestMethod = "POST"; c.doOutput = true
+        c.connectTimeout = 10000; c.readTimeout = 15000
+        c.setRequestProperty("Authorization", "Bearer $key")
+        c.setRequestProperty("Content-Type", "application/json")
+        val msgs = JSONArray()
+            .put(JSONObject().put("role", "system").put("content", "User ne kisi ko call karne ko kaha hai. Sirf us vyakti ka naam nikalo. Victor ya call karo jaise shabd mat likho. Format: RomanNaam|Devanagari naam. Agar call ki baat nahi hai to sirf NONE likho."))
+            .put(JSONObject().put("role", "user").put("content", text))
+        val body = JSONObject().put("model", "llama-3.1-8b-instant").put("temperature", 0).put("max_tokens", 30).put("messages", msgs)
+        c.outputStream.use { it.write(body.toString().toByteArray()) }
+        if (c.responseCode != 200) return emptyList()
+        val out = JSONObject(c.inputStream.bufferedReader().readText()).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content").trim()
+        if (out.uppercase().contains("NONE")) return emptyList()
+        return out.split("|").map { it.trim() }.filter { it.isNotEmpty() }
     }
 
     private fun stopRecorder() {
@@ -98,15 +305,9 @@ class CallService : Service() {
 
     private fun contactName(number: String?): String? {
         if (number.isNullOrEmpty()) return null
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS)
-            != PackageManager.PERMISSION_GRANTED
-        ) return null
-        val uri = Uri.withAppendedPath(
-            ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(number)
-        )
-        contentResolver.query(
-            uri, arrayOf(ContactsContract.PhoneLookup.DISPLAY_NAME), null, null, null
-        )?.use {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return null
+        val uri = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI, Uri.encode(number))
+        contentResolver.query(uri, arrayOf(ContactsContract.PhoneLookup.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) return it.getString(0)
         }
         return null
@@ -114,11 +315,8 @@ class CallService : Service() {
 
     private fun announce() {
         if (!busy) return
-        val name = contactName(lastNumber) ?: "Unkown number"
-        tts?.speak(
-            "Boss, $name ki call hai. Accept karu?",
-            TextToSpeech.QUEUE_FLUSH, null, "ask"
-        )
+        val name = contactName(lastNumber) ?: "Unknown number"
+        tts?.speak("Boss, $name ki call hai. Receive karni hai?", TextToSpeech.QUEUE_FLUSH, null, "ask")
     }
 
     @Suppress("DEPRECATION")
@@ -134,13 +332,10 @@ class CallService : Service() {
             r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
             r.setAudioSamplingRate(16000)
             r.setOutputFile(f.absolutePath)
-            r.prepare()
-            r.start()
+            r.prepare(); r.start()
             recorder = r
-            handler.postDelayed({ stopAndSend() }, 4000)
-        } catch (e: Exception) {
-            retry()
-        }
+            handler.postDelayed({ stopAndSend() }, 5000)
+        } catch (e: Exception) { retry() }
     }
 
     private fun stopAndSend() {
@@ -149,8 +344,7 @@ class CallService : Service() {
         val key = getSharedPreferences("victor", MODE_PRIVATE).getString("groq", "") ?: ""
         val f = File(cacheDir, "a.m4a")
         Thread {
-            val text = try { transcribe(f, key) } catch (e: Exception) { "" }
-            handler.post { android.widget.Toast.makeText(this, "Suna: '" + text + "' key=" + key.length, android.widget.Toast.LENGTH_LONG).show() }
+            val text = try { if (f.exists()) transcribe(f.readBytes(), "a.m4a", "audio/mp4", key, YN_PROMPT) else "" } catch (e: Exception) { "" }
             val ans = when {
                 text.isBlank() -> "SILENT"
                 else -> try { classify(text, key) } catch (e: Exception) { local(text) }
@@ -166,26 +360,21 @@ class CallService : Service() {
         }.start()
     }
 
-    private fun transcribe(f: File, key: String): String {
-        if (!f.exists() || key.isEmpty()) return ""
+    private fun transcribe(data: ByteArray, name: String, mime: String, key: String, prompt: String): String {
+        if (key.isEmpty()) return ""
         val b = "VictorBoundary"
-        val c = URL("https://api.groq.com/openai/v1/audio/transcriptions")
-            .openConnection() as HttpURLConnection
-        c.requestMethod = "POST"
-        c.doOutput = true
-        c.connectTimeout = 10000
-        c.readTimeout = 15000
+        val c = URL("https://api.groq.com/openai/v1/audio/transcriptions").openConnection() as HttpURLConnection
+        c.requestMethod = "POST"; c.doOutput = true
+        c.connectTimeout = 10000; c.readTimeout = 15000
         c.setRequestProperty("Authorization", "Bearer $key")
         c.setRequestProperty("Content-Type", "multipart/form-data; boundary=$b")
         c.outputStream.use { o ->
-            fun field(n: String, v: String) {
-                o.write("--$b\r\nContent-Disposition: form-data; name=\"$n\"\r\n\r\n$v\r\n".toByteArray())
-            }
+            fun field(n: String, v: String) { o.write("--$b\r\nContent-Disposition: form-data; name=\"$n\"\r\n\r\n$v\r\n".toByteArray()) }
             field("model", "whisper-large-v3-turbo")
             field("language", "hi")
-            field("prompt", "haan, ha, na, nahi, utha lo")
-            o.write(("--$b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.m4a\"\r\nContent-Type: audio/mp4\r\n\r\n").toByteArray())
-            o.write(f.readBytes())
+            field("prompt", prompt)
+            o.write(("--$b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"$name\"\r\nContent-Type: $mime\r\n\r\n").toByteArray())
+            o.write(data)
             o.write("\r\n--$b--\r\n".toByteArray())
         }
         if (c.responseCode != 200) return ""
@@ -193,28 +382,18 @@ class CallService : Service() {
     }
 
     private fun classify(text: String, key: String): String {
-        val c = URL("https://api.groq.com/openai/v1/chat/completions")
-            .openConnection() as HttpURLConnection
-        c.requestMethod = "POST"
-        c.doOutput = true
-        c.connectTimeout = 10000
-        c.readTimeout = 15000
+        val c = URL("https://api.groq.com/openai/v1/chat/completions").openConnection() as HttpURLConnection
+        c.requestMethod = "POST"; c.doOutput = true
+        c.connectTimeout = 10000; c.readTimeout = 15000
         c.setRequestProperty("Authorization", "Bearer $key")
         c.setRequestProperty("Content-Type", "application/json")
         val msgs = JSONArray()
-            .put(JSONObject().put("role", "system").put("content",
-                "User ne poocha gaya hai ki call receive karni hai ya nahi. Agar user haan/ha/utha lo/ji/ok karo/thik hai/connect karo/okay connect karo bole to sirf ACCEPT likho. Agar user na/nahi/mat uthao/rehne do/रहने दो/baad mein/बाद में bole to sirf REJECT likho. Samajh na aaye to sirf UNKNOWN likho. Koi aur shabd mat likho."))
+            .put(JSONObject().put("role", "system").put("content", "User se poocha gaya hai ki call receive karni hai ya nahi. Agar haan/ha/utha lo/ji/ok karo/thik hai/connect karo bole to sirf ACCEPT likho. Agar na/nahi/mat uthao/rehne do/baad mein bole to sirf REJECT likho. Samajh na aaye to sirf UNKNOWN likho."))
             .put(JSONObject().put("role", "user").put("content", text))
-        val body = JSONObject()
-            .put("model", "llama-3.1-8b-instant")
-            .put("temperature", 0)
-            .put("max_tokens", 5)
-            .put("messages", msgs)
+        val body = JSONObject().put("model", "llama-3.1-8b-instant").put("temperature", 0).put("max_tokens", 5).put("messages", msgs)
         c.outputStream.use { it.write(body.toString().toByteArray()) }
         if (c.responseCode != 200) return local(text)
-        val out = JSONObject(c.inputStream.bufferedReader().readText())
-            .getJSONArray("choices").getJSONObject(0)
-            .getJSONObject("message").getString("content").uppercase()
+        val out = JSONObject(c.inputStream.bufferedReader().readText()).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content").uppercase()
         return when {
             out.contains("ACCEPT") -> "ACCEPT"
             out.contains("REJECT") -> "REJECT"
@@ -224,11 +403,8 @@ class CallService : Service() {
 
     private fun local(t0: String): String {
         val t = t0.lowercase()
-        val no = listOf(
-    "nahi", "nahin", "नहीं", "नही", "na", "ना", "mat", "मत", "no",
-    "rehne do", "रहने दो", "baad mein", "बाद में"
-)
-        val yes = listOf("haan", "han", "हाँ", "हां", "हा", "ha", "yes", "uthalo", "उठालो", "ji", "जी", "okay connect karo", "ok karo", "thik hai", "theek hai", "ठीक है", "connect karo", "कनेक्ट करो")
+        val no = listOf("nahi", "nahin", "नहीं", "नही", "na", "ना", "mat", "मत", "no", "rehne do", "रहने दो", "baad mein", "बाद में")
+        val yes = listOf("haan", "han", "हाँ", "हां", "हा", "ha", "yes", "utha", "उठा", "ji", "जी", "ok", "thik hai", "theek hai", "ठीक है", "connect karo", "कनेक्ट करो")
         return when {
             no.any { t.contains(it) } -> "REJECT"
             yes.any { t.contains(it) } -> "ACCEPT"
@@ -244,7 +420,7 @@ class CallService : Service() {
         if (!busy) return
         tries++
         if (tries < 2) {
-            tts?.speak("Samajh nahi aaya. mr. Khan", TextToSpeech.QUEUE_FLUSH, null, "ask")
+            tts?.speak("Samajh nahi aaya. Haan ya na bolo", TextToSpeech.QUEUE_FLUSH, null, "ask")
         } else {
             tts?.speak("Theek hai, call ring hone deta hoon", TextToSpeech.QUEUE_FLUSH, null, "end")
         }
@@ -253,23 +429,17 @@ class CallService : Service() {
     @SuppressLint("MissingPermission")
     private fun act(accept: Boolean) {
         val tm = getSystemService(TelecomManager::class.java)
-        try {
-            if (accept) tm.acceptRingingCall() else tm.endCall()
-        } catch (e: SecurityException) {
-        }
+        try { if (accept) tm.acceptRingingCall() else tm.endCall() } catch (e: SecurityException) {}
     }
 
     private fun startAsForeground() {
         val ch = "victor"
-        getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(ch, "Victor", NotificationManager.IMPORTANCE_LOW)
-        )
+        getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(ch, "Victor", NotificationManager.IMPORTANCE_LOW))
         val n = NotificationCompat.Builder(this, ch)
             .setContentTitle("Victor chalu hai")
-            .setContentText("Call ka intezaar...")
+            .setContentText("'Victor' bolo...")
             .setSmallIcon(android.R.drawable.ic_menu_call)
-            .setOngoing(true)
-            .build()
+            .setOngoing(true).build()
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         } else {
@@ -278,6 +448,7 @@ class CallService : Service() {
     }
 
     override fun onDestroy() {
+        running = false
         try { unregisterReceiver(receiver) } catch (e: Exception) {}
         stopRecorder()
         tts?.shutdown()
