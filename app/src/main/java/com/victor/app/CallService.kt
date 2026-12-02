@@ -114,9 +114,9 @@ class CallService : Service() {
 
     private fun announce() {
         if (!busy) return
-        val name = contactName(lastNumber) ?: "Anjaan number"
+        val name = contactName(lastNumber) ?: "Unkown number"
         tts?.speak(
-            "Boss, $name ka call hai. Receive ya reject?",
+            "Boss, $name ki call hai. Receive ya reject?",
             TextToSpeech.QUEUE_FLUSH, null, "ask"
         )
     }
@@ -150,6 +150,7 @@ class CallService : Service() {
         val f = File(cacheDir, "a.m4a")
         Thread {
             val text = try { transcribe(f, key) } catch (e: Exception) { "" }
+            handler.post { android.widget.Toast.makeText(this, "Suna: '" + text + "' key=" + key.length, android.widget.Toast.LENGTH_LONG).show() }
             val ans = when {
                 text.isBlank() -> "UNKNOWN"
                 else -> try { classify(text, key) } catch (e: Exception) { local(text) }
