@@ -222,6 +222,15 @@ class CallService : Service() {
     }
 
     private fun handleClip(pcm: ByteArray) {
+    val now2 = System.currentTimeMillis()
+    // Agar Yes Boss ke baad bol rahe ho, to mat roko
+    if (now2 < awaitUntil) {
+        lastClipTime = now2
+    } else {
+        if (now2 - lastClipTime < 2000) return
+        lastClipTime = now2
+    }
+
     val k = getSharedPreferences("victor", MODE_PRIVATE).getString("groq", "") ?: ""
     if (k.isEmpty()) return
     val text = try { transcribe(wav(pcm), "a.wav", "audio/wav", k, WAKE_PROMPT) } catch (e: Exception) { "" }
@@ -247,7 +256,6 @@ class CallService : Service() {
         say("Yes Boss")
     }
 }
-
     private fun runCommand(text: String, k: String, pre: List<String>? = null) {
     var names = pre ?: localNames(text)
     if (names.isEmpty()) {
