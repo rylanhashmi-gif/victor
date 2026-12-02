@@ -277,24 +277,66 @@ class CallService : Service() {
     }
 
     private fun findContact(name: String): Pair<String, String>? {
-        if (name.isBlank()) return null
+    if (name.isBlank()) return null
+    val search = name.lowercase().trim()
+
+    // Hindi -> English map
+    val hindiToEnglish = mapOf(
+        "अब्दुल्ला" to "abdullah",
+        "अब्दुला" to "abdullah",
+        "डैड" to "dad",
+        "पापा" to "papa",
+        "मम्मी" to "mummy",
+        "भाई" to "bhai",
+        "बहन" to "behan"
+    )
+    val searchEng = hindiToEnglish[search] ?: search
+
+    // Pehle direct try karo
+    contentResolver.query(
+        ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+        arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER),
+        ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " LIKE ?",
+        arrayOf("%$name%"), null
+    )?.use {
+        if (it.moveToFirst()) return Pair(it.getString(0), it.getString(1))
+    }
+
+    // Agar Hindi wala tha to English wala try karo
+    if (searchEng != search) {
         contentResolver.query(
             ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
             arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER),
             ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " LIKE ?",
-            arrayOf("%$name%"), null
+            arrayOf("%$searchEng%"), null
         )?.use {
             if (it.moveToFirst()) return Pair(it.getString(0), it.getString(1))
         }
-        return null
     }
+
+    // Last me saare contacts ghum ke check karo - case ignore karke
+    contentResolver.query(
+        ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+        arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER),
+        null, null, null
+    )?.use {
+        while (it.moveToNext()) {
+            val cName = it.getString(0) ?: continue
+            val cNameLow = cName.lowercase()
+            if (cNameLow.contains(search) || cNameLow.contains(searchEng) || search.contains(cNameLow)) {
+                return Pair(cName, it.getString(1))
+            }
+        }
+    }
+    return null
+}
 
     private fun localNames(text: String): List<String> {
     var t = text.lowercase()
     // Victor hata do
     t = t.replace("victor", " ").replace("viktor", " ").replace("विक्टर", " ")
     // Faltu shabd hata do
-    val remove = listOf("call", "karo", "kar", "do", "ko", "ke", "ki", "ka", "please", "lagao", "milao", "phone", "karo", "bhai", "zara")
+    val remove = listOf("call", "कॉल", "karo", "करो", "kar", "do", "ko", "को", "ke", "ki", "ka", "please", "lagao", "milao", "phone", "bhai", "zara")
     for (w in remove) {
         t = t.replace("\\b$w\\b".toRegex(), " ")
     }
