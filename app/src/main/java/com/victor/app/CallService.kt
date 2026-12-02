@@ -217,9 +217,10 @@ class CallService : Service() {
     }
 
     private fun hasWake(t: String): Boolean {
-        val s = t.lowercase()
-        return listOf("victor", "viktor", "विक्टर", "विकटर").any { s.contains(it) }
-    }
+    val s = t.lowercase()
+    val words = s.split(Regex("[^a-zA-Z\\u0900-\\u097F]+"))
+    return words.any { it in listOf("victor", "viktor", "विक्टर", "विकटर") }
+}
 
     private fun handleClip(pcm: ByteArray) {
     val now2 = System.currentTimeMillis()
