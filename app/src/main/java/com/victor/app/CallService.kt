@@ -53,6 +53,7 @@ class CallService : Service() {
     @Volatile private var paused = false
     @Volatile private var speaking = false
     @Volatile private var awaitUntil = 0L
+    @Volatile private var lastClipTime = 0L
 
     private val YN_PROMPT = "haan, ha, na, nahi, utha lo, ok karo, thik hai, connect karo, rehne do, baad mein"
     private val WAKE_PROMPT = "Victor, kisi ko call karo"
@@ -160,7 +161,7 @@ class CallService : Service() {
                     if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                         Thread.sleep(2000); continue
                     }
-                    val a = AudioRecord(MediaRecorder.AudioSource.MIC, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, 16000))
+                    val a = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, 16000))
                     if (a.state != AudioRecord.STATE_INITIALIZED) { a.release(); Thread.sleep(1500); continue }
                     a.startRecording()
                     ar = a
@@ -172,7 +173,7 @@ class CallService : Service() {
                 for (k in 0 until n) sum += chunk[k].toDouble() * chunk[k]
                 val rms = sqrt(sum / n)
 
-                if (rms > 800) {
+                if (rms > 1800) {
                     if (!voiced) {
                         voiced = true
                         for (p in pre) put(p, p.size)
