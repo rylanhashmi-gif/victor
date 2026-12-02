@@ -221,44 +221,54 @@ class CallService : Service() {
     }
 
     private fun handleClip(pcm: ByteArray) {
-        val k = getSharedPreferences("victor", MODE_PRIVATE).getString("groq", "") ?: ""
-        if (k.isEmpty()) return
-        val text = try { transcribe(wav(pcm), "a.wav", "audio/wav", k, WAKE_PROMPT) } catch (e: Exception) { "" }
-        if (text.isBlank()) return
-        val now = System.currentTimeMillis()
-        if (now < awaitUntil) {
-            awaitUntil = 0
-            runCommand(text, k)
-            return
-        }
-        if (!hasWake(text)) return
-        val names = try { extractNames(text, k) } catch (e: Exception) { emptyList() }
-        if (names.isNotEmpty()) {
-            runCommand(text, k, names)
-        } else {
-            awaitUntil = System.currentTimeMillis() + 15000
-            playBeep()
-            say("Yes Boss")
-        }
+    val k = getSharedPreferences("victor", MODE_PRIVATE).getString("groq", "") ?: ""
+    if (k.isEmpty()) return
+    val text = try { transcribe(wav(pcm), "a.wav", "audio/wav", k, WAKE_PROMPT) } catch (e: Exception) { "" }
+    if (text.isBlank()) return
+
+    // DEBUG: Tumne kya bola, ye Toast me dikhega
+    handler.post { android.widget.Toast.makeText(this, "Suna: $text", android.widget.Toast.LENGTH_LONG).show() }
+
+    val now = System.currentTimeMillis()
+    if (now < awaitUntil) {
+        awaitUntil = 0
+        runCommand(text, k)
+        return
     }
+    if (!hasWake(text)) return
+    // Pehle local se naam nikaalo, Groq ki zaroorat nahi
+    val names = localNames(text)
+    if (names.isNotEmpty()) {
+        runCommand(text, k, names)
+    } else {
+        awaitUntil = System.currentTimeMillis() + 15000
+        playBeep()
+        say("Yes Boss")
+    }
+}
 
     private fun runCommand(text: String, k: String, pre: List<String>? = null) {
-        val names = pre ?: try { extractNames(text, k) } catch (e: Exception) { emptyList() }
-        if (names.isEmpty()) { say("Samajh nahi aaya"); return }
-        var found: Pair<String, String>? = null
-        for (n in names) {
-            found = findContact(n)
-            if (found != null) break
-        }
-        val f = found
-        if (f == null) {
-            say("Contact nahi mila")
-        } else {
-            say("${f.first} ko call kar raha hoon")
-            handler.postDelayed({ placeCall(f.second) }, 2000)
-        }
+    var names = pre ?: localNames(text)
+    if (names.isEmpty()) {
+        names = localNames(text)
     }
+    if (names.isEmpty()) { say("Samajh nahi aaya"); return }
 
+    var found: Pair<String, String>? = null
+    var triedName = ""
+    for (n in names) {
+        triedName = n
+        found = findContact(n)
+        if (found != null) break
+    }
+    val f = found
+    if (f == null) {
+        say("$triedName naam ka contact nahi mila")
+    } else {
+        say("${f.first} ko call kar raha hoon")
+        handler.postDelayed({ placeCall(f.second) }, 2000)
+    }
+}
     @SuppressLint("MissingPermission")
     private fun placeCall(number: String) {
         try {
@@ -279,23 +289,19 @@ class CallService : Service() {
         return null
     }
 
-    private fun extractNames(text: String, key: String): List<String> {
-        val c = URL("https://api.groq.com/openai/v1/chat/completions").openConnection() as HttpURLConnection
-        c.requestMethod = "POST"; c.doOutput = true
-        c.connectTimeout = 10000; c.readTimeout = 15000
-        c.setRequestProperty("Authorization", "Bearer $key")
-        c.setRequestProperty("Content-Type", "application/json")
-        val msgs = JSONArray()
-            .put(JSONObject().put("role", "system").put("content", "User ne kisi ko call karne ko kaha hai. Sirf us vyakti ka naam nikalo. Victor ya call karo jaise shabd mat likho. Format: RomanNaam|Devanagari naam. Agar call ki baat nahi hai to sirf NONE likho."))
-            .put(JSONObject().put("role", "user").put("content", text))
-        val body = JSONObject().put("model", "llama-3.1-8b-instant").put("temperature", 0).put("max_tokens", 30).put("messages", msgs)
-        c.outputStream.use { it.write(body.toString().toByteArray()) }
-        if (c.responseCode != 200) return emptyList()
-        val out = JSONObject(c.inputStream.bufferedReader().readText()).getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content").trim()
-        if (out.uppercase().contains("NONE")) return emptyList()
-        return out.split("|").map { it.trim() }.filter { it.isNotEmpty() }
+    private fun localNames(text: String): List<String> {
+    var t = text.lowercase()
+    // Victor hata do
+    t = t.replace("victor", " ").replace("viktor", " ").replace("विक्टर", " ")
+    // Faltu shabd hata do
+    val remove = listOf("call", "karo", "kar", "do", "ko", "ke", "ki", "ka", "please", "lagao", "milao", "phone", "karo", "bhai", "zara")
+    for (w in remove) {
+        t = t.replace("\\b$w\\b".toRegex(), " ")
     }
-
+    t = t.replace("[^a-zA-Z\\u0900-\\u097F ]".toRegex(), " ")
+    val words = t.split(" ").map { it.trim() }.filter { it.length >= 2 }
+    return words
+}
     private fun stopRecorder() {
         val r = recorder ?: return
         recorder = null
