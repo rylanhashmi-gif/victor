@@ -270,11 +270,25 @@ class CallService : Service() {
     }
 }
     @SuppressLint("MissingPermission")
-    private fun placeCall(number: String) {
-        try {
-            getSystemService(TelecomManager::class.java).placeCall(Uri.fromParts("tel", number, null), Bundle())
-        } catch (e: Exception) {}
+private fun placeCall(number: String) {
+    // Number saaf karo - space, - , + sab sahi karo
+    val cleanNumber = number.replace(" ", "").replace("-", "")
+    handler.post {
+        【entity-android¦canonical_name=Android】.widget.Toast.makeText(this, "Calling: $cleanNumber", 【entity-android¦canonical_name=Android】.widget.Toast.LENGTH_LONG).show()
     }
+    try {
+        // Ye wala tarika har phone me chalta hai
+        val intent = Intent(Intent.ACTION_CALL)
+        intent.data = Uri.parse("tel:$cleanNumber")
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(intent)
+    } catch (e: Exception) {
+        handler.post {
+            【entity-android¦canonical_name=Android】.widget.Toast.makeText(this, "Call fail: ${e.message}", 【entity-android¦canonical_name=Android】.widget.Toast.LENGTH_LONG).show()
+        }
+        say("Call nahi lagi, permission check karo")
+    }
+}
 
     private fun findContact(name: String): Pair<String, String>? {
     if (name.isBlank()) return null
