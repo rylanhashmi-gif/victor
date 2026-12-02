@@ -11,29 +11,31 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
-import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.provider.ContactsContract
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.telecom.TelecomManager
 import android.telephony.TelephonyManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Locale
 
 class CallService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var tts: TextToSpeech? = null
-    private var recognizer: SpeechRecognizer? = null
+    private var recorder: MediaRecorder? = null
     private var busy = false
     private var lastNumber: String? = null
     private var tries = 0
@@ -81,11 +83,17 @@ class CallService : Service() {
                 busy = false
                 lastNumber = null
                 handler.removeCallbacksAndMessages(null)
-                recognizer?.destroy()
-                recognizer = null
+                stopRecorder()
                 tts?.stop()
             }
         }
+    }
+
+    private fun stopRecorder() {
+        val r = recorder ?: return
+        recorder = null
+        try { r.stop() } catch (e: Exception) {}
+        try { r.release() } catch (e: Exception) {}
     }
 
     private fun contactName(number: String?): String? {
@@ -108,35 +116,118 @@ class CallService : Service() {
         if (!busy) return
         val name = contactName(lastNumber) ?: "Anjaan number"
         tts?.speak(
-            "Boss, $name ka call aa hai. Receive ya reject?",
+            "Boss, $name ka call hai. Receive ya reject?",
             TextToSpeech.QUEUE_FLUSH, null, "ask"
         )
     }
 
+    @Suppress("DEPRECATION")
     private fun listen() {
         if (!busy) return
-        recognizer?.destroy()
-        val r = SpeechRecognizer.createSpeechRecognizer(this)
-        r.setRecognitionListener(object : RecognitionListener {
-            override fun onResults(res: Bundle?) {
-                val list = res?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                decide(list?.joinToString(" ")?.lowercase() ?: "")
+        stopRecorder()
+        try {
+            val f = File(cacheDir, "a.m4a")
+            if (f.exists()) f.delete()
+            val r = MediaRecorder()
+            r.setAudioSource(MediaRecorder.AudioSource.MIC)
+            r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            r.setAudioSamplingRate(16000)
+            r.setOutputFile(f.absolutePath)
+            r.prepare()
+            r.start()
+            recorder = r
+            handler.postDelayed({ stopAndSend() }, 3000)
+        } catch (e: Exception) {
+            retry()
+        }
+    }
+
+    private fun stopAndSend() {
+        if (!busy) return
+        stopRecorder()
+        val key = getSharedPreferences("victor", MODE_PRIVATE).getString("groq", "") ?: ""
+        val f = File(cacheDir, "a.m4a")
+        Thread {
+            val text = try { transcribe(f, key) } catch (e: Exception) { "" }
+            val ans = when {
+                text.isBlank() -> "UNKNOWN"
+                else -> try { classify(text, key) } catch (e: Exception) { local(text) }
             }
-            override fun onError(error: Int) { retry() }
-            override fun onReadyForSpeech(p: Bundle?) {}
-            override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(v: Float) {}
-            override fun onBufferReceived(b: ByteArray?) {}
-            override fun onEndOfSpeech() {}
-            override fun onPartialResults(p: Bundle?) {}
-            override fun onEvent(t: Int, p: Bundle?) {}
-        })
-        recognizer = r
-        val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
-        i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
-        r.startListening(i)
+            handler.post {
+                if (busy) when (ans) {
+                    "ACCEPT" -> act(true)
+                    "REJECT" -> act(false)
+                    else -> retry()
+                }
+            }
+        }.start()
+    }
+
+    private fun transcribe(f: File, key: String): String {
+        if (!f.exists() || key.isEmpty()) return ""
+        val b = "VictorBoundary"
+        val c = URL("https://api.groq.com/openai/v1/audio/transcriptions")
+            .openConnection() as HttpURLConnection
+        c.requestMethod = "POST"
+        c.doOutput = true
+        c.connectTimeout = 10000
+        c.readTimeout = 15000
+        c.setRequestProperty("Authorization", "Bearer $key")
+        c.setRequestProperty("Content-Type", "multipart/form-data; boundary=$b")
+        c.outputStream.use { o ->
+            fun field(n: String, v: String) {
+                o.write("--$b\r\nContent-Disposition: form-data; name=\"$n\"\r\n\r\n$v\r\n".toByteArray())
+            }
+            field("model", "whisper-large-v3-turbo")
+            field("language", "hi")
+            o.write(("--$b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.m4a\"\r\nContent-Type: audio/mp4\r\n\r\n").toByteArray())
+            o.write(f.readBytes())
+            o.write("\r\n--$b--\r\n".toByteArray())
+        }
+        if (c.responseCode != 200) return ""
+        return JSONObject(c.inputStream.bufferedReader().readText()).optString("text")
+    }
+
+    private fun classify(text: String, key: String): String {
+        val c = URL("https://api.groq.com/openai/v1/chat/completions")
+            .openConnection() as HttpURLConnection
+        c.requestMethod = "POST"
+        c.doOutput = true
+        c.connectTimeout = 10000
+        c.readTimeout = 15000
+        c.setRequestProperty("Authorization", "Bearer $key")
+        c.setRequestProperty("Content-Type", "application/json")
+        val msgs = JSONArray()
+            .put(JSONObject().put("role", "system").put("content",
+                "User ne phone call ke baare mein Hindi ya Hinglish mein jawab diya hai. Agar woh call uthana/receive karna chahta hai to sirf ACCEPT likho. Agar kaatna/reject karna chahta hai to sirf REJECT likho. Samajh na aaye to sirf UNKNOWN likho. Koi aur shabd mat likho."))
+            .put(JSONObject().put("role", "user").put("content", text))
+        val body = JSONObject()
+            .put("model", "llama-3.1-8b-instant")
+            .put("temperature", 0)
+            .put("max_tokens", 5)
+            .put("messages", msgs)
+        c.outputStream.use { it.write(body.toString().toByteArray()) }
+        if (c.responseCode != 200) return local(text)
+        val out = JSONObject(c.inputStream.bufferedReader().readText())
+            .getJSONArray("choices").getJSONObject(0)
+            .getJSONObject("message").getString("content").uppercase()
+        return when {
+            out.contains("ACCEPT") -> "ACCEPT"
+            out.contains("REJECT") -> "REJECT"
+            else -> "UNKNOWN"
+        }
+    }
+
+    private fun local(t0: String): String {
+        val t = t0.lowercase()
+        val no = listOf("nahi", "nahin", "नहीं", "नही", "reject", "cut", "kaat", "काट", "रिजेक्ट", "no")
+        val yes = listOf("haan", "han", "हाँ", "हां", "हा", "yes", "receive", "utha", "उठा", "रिसीव", "ok")
+        return when {
+            no.any { t.contains(it) } -> "REJECT"
+            yes.any { t.contains(it) } -> "ACCEPT"
+            else -> "UNKNOWN"
+        }
     }
 
     private fun retry() {
@@ -146,16 +237,6 @@ class CallService : Service() {
             tts?.speak("Samajh nahi aaya. Receive ya reject?", TextToSpeech.QUEUE_FLUSH, null, "ask")
         } else {
             tts?.speak("Theek hai, call ring hone deta hoon", TextToSpeech.QUEUE_FLUSH, null, "end")
-        }
-    }
-
-    private fun decide(t: String) {
-        val no = listOf("nahi", "nahin", "नहीं", "नही", "reject", "cut", "kaat", "काट", "रिजेक्ट", "no")
-        val yes = listOf("haan", "han", "हाँ", "हां", "हा", "yes", "receive", "utha", "उठा", "रिसीव", "ok")
-        when {
-            no.any { t.contains(it) } -> act(false)
-            yes.any { t.contains(it) } -> act(true)
-            else -> retry()
         }
     }
 
@@ -188,7 +269,7 @@ class CallService : Service() {
 
     override fun onDestroy() {
         try { unregisterReceiver(receiver) } catch (e: Exception) {}
-        recognizer?.destroy()
+        stopRecorder()
         tts?.shutdown()
         super.onDestroy()
     }
