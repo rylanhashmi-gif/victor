@@ -77,7 +77,7 @@ class CallService : Service() {
                 if (!busy) {
                     busy = true
                     tries = 0
-                    handler.postDelayed({ announce() }, 300)
+                    handler.postDelayed({ announce() }, 200)
                 }
             } else {
                 busy = false
@@ -116,7 +116,7 @@ class CallService : Service() {
         if (!busy) return
         val name = contactName(lastNumber) ?: "Unkown number"
         tts?.speak(
-            "Boss, $name ki call hai. Receive ya reject?",
+            "Boss, $name ki call hai. Receive karni hai ya nahi?",
             TextToSpeech.QUEUE_FLUSH, null, "ask"
         )
     }
@@ -137,7 +137,7 @@ class CallService : Service() {
             r.prepare()
             r.start()
             recorder = r
-            handler.postDelayed({ stopAndSend() }, 3000)
+            handler.postDelayed({ stopAndSend() }, 4000)
         } catch (e: Exception) {
             retry()
         }
@@ -152,13 +152,14 @@ class CallService : Service() {
             val text = try { transcribe(f, key) } catch (e: Exception) { "" }
             handler.post { android.widget.Toast.makeText(this, "Suna: '" + text + "' key=" + key.length, android.widget.Toast.LENGTH_LONG).show() }
             val ans = when {
-                text.isBlank() -> "UNKNOWN"
+                text.isBlank() -> "SILENT"
                 else -> try { classify(text, key) } catch (e: Exception) { local(text) }
             }
             handler.post {
                 if (busy) when (ans) {
                     "ACCEPT" -> act(true)
-                    "REJECT" -> act(false)
+                    "REJECT" -> declined()
+                    "SILENT" -> {}
                     else -> retry()
                 }
             }
@@ -182,6 +183,7 @@ class CallService : Service() {
             }
             field("model", "whisper-large-v3-turbo")
             field("language", "hi")
+            field("prompt", "haan, ha, na, nahi, utha lo")
             o.write(("--$b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.m4a\"\r\nContent-Type: audio/mp4\r\n\r\n").toByteArray())
             o.write(f.readBytes())
             o.write("\r\n--$b--\r\n".toByteArray())
@@ -201,7 +203,7 @@ class CallService : Service() {
         c.setRequestProperty("Content-Type", "application/json")
         val msgs = JSONArray()
             .put(JSONObject().put("role", "system").put("content",
-                "User ne phone call ke baare mein Hindi ya Hinglish mein jawab diya hai. Agar woh call uthana/receive karna chahta hai to sirf ACCEPT likho. Agar kaatna/reject karna chahta hai to sirf REJECT likho. Samajh na aaye to sirf UNKNOWN likho. Koi aur shabd mat likho."))
+                "User ne poocha gaya hai ki call receive karni hai ya nahi. Agar user haan/ha/utha lo/ji bole to sirf ACCEPT likho. Agar user na/nahi/mat utha/rehne do bole to sirf REJECT likho. Samajh na aaye to sirf UNKNOWN likho. Koi aur shabd mat likho."))
             .put(JSONObject().put("role", "user").put("content", text))
         val body = JSONObject()
             .put("model", "llama-3.1-8b-instant")
@@ -222,8 +224,8 @@ class CallService : Service() {
 
     private fun local(t0: String): String {
         val t = t0.lowercase()
-        val no = listOf("nahi", "nahin", "नहीं", "नही", "reject", "cut", "kaat", "काट", "रिजेक्ट", "no")
-        val yes = listOf("haan", "han", "हाँ", "हां", "हा", "yes", "receive", "utha", "उठा", "रिसीव", "ok")
+        val no = listOf("nahi", "nahin", "नहीं", "नही", "na", "ना", "mat", "मत", "no")
+        val yes = listOf("haan", "han", "हाँ", "हां", "हा", "ha", "yes", "utha", "उठा", "ji", "जी", "ok")
         return when {
             no.any { t.contains(it) } -> "REJECT"
             yes.any { t.contains(it) } -> "ACCEPT"
@@ -231,11 +233,15 @@ class CallService : Service() {
         }
     }
 
+    private fun declined() {
+        tts?.speak("Theek hai, ring hone deta hoon", TextToSpeech.QUEUE_FLUSH, null, "end")
+    }
+
     private fun retry() {
         if (!busy) return
         tries++
-        if (tries < 3) {
-            tts?.speak("Samajh nahi aaya. Receive ya reject?", TextToSpeech.QUEUE_FLUSH, null, "ask")
+        if (tries < 2) {
+            tts?.speak("Samajh nahi aaya. Haan ya na bolo", TextToSpeech.QUEUE_FLUSH, null, "ask")
         } else {
             tts?.speak("Theek hai, call ring hone deta hoon", TextToSpeech.QUEUE_FLUSH, null, "end")
         }
