@@ -75,7 +75,7 @@ class CallService : Service() {
                 if (!busy) {
                     busy = true
                     tries = 0
-                    handler.postDelayed({ announce() }, 1200)
+                    handler.postDelayed({ announce() }, 300)
                 }
             } else {
                 busy = false
@@ -108,7 +108,7 @@ class CallService : Service() {
         if (!busy) return
         val name = contactName(lastNumber) ?: "Anjaan number"
         tts?.speak(
-            "Boss, $name ka call aa raha hai. Receive karun ya reject?",
+            "Boss, $name ka call aa hai. Receive ya reject?",
             TextToSpeech.QUEUE_FLUSH, null, "ask"
         )
     }
