@@ -1,42 +1,4 @@
 
-name: Build APK
-
-on:
-  workflow_dispatch:
-  push:
-    branches: [ main ]
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: 8.7
-
-      - name: Download English Wake Word Model
-        run: |
-          MODEL=sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01
-          URL=https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/$MODEL.tar.bz2
-
-          mkdir -p app/src/main/assets/kws
-          curl -L "$URL" -o model.tar.bz2
-          tar -xjf model.tar.bz2
-          mv "$MODEL" app/src/main/assets/kws/model
-          rm model.tar.bz2
-
       - name: Generate Victor Keywords
         run: |
           git clone --depth 1 https://github.com/k2-fsa/sherpa-onnx.git sherpa-src
@@ -45,21 +7,15 @@ jobs:
 
           printf "VICTOR\nHEY VICTOR\n" > keywords_raw.txt
 
-          python -m pip install sentencepiece
+          python -m pip install "sherpa-onnx==1.13.8" "sherpa-onnx-core==1.13.8" "sentencepiece==0.2.0" "pypinyin==0.55.0"
+
+          python -c "import sherpa_onnx; print('Sherpa installed:', sherpa_onnx.__version__)"
 
           python sherpa-src/scripts/text2token.py \
+            --text keywords_raw.txt \
             --tokens "$MODEL/tokens.txt" \
             --tokens-type bpe \
             --bpe-model "$MODEL/bpe.model" \
-            keywords_raw.txt \
-            "$MODEL/keywords.txt"
+            --output "$MODEL/keywords.txt"
 
           cat "$MODEL/keywords.txt"
-
-      - name: Build Victor APK
-        run: gradle assembleDebug
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: victor-apk
-          path: app/build/outputs/apk/debug/*.apk
