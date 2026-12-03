@@ -45,8 +45,7 @@ jobs:
 
           printf "VICTOR\nHEY VICTOR\n" > keywords_raw.txt
 
-          python -m pip install sherpa-onnx sentencepiece
-
+          python -m pip install sherpa-onnx sentencepiece pypinyin
           python -c "import sherpa_onnx; print('Sherpa installed successfully')"
 
           python sherpa-src/scripts/text2token.py \
