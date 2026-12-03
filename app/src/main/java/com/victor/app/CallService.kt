@@ -231,84 +231,165 @@ class CallService : Service() {
         }
     }
 
-    private fun wakeLoop() {
-        val rate = 16000
-        val minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        var ar: AudioRecord? = null
-        val chunk = ShortArray(1600)
-        val pre = java.util.ArrayDeque<ShortArray>()
-        val clip = ByteArrayOutputStream()
-        var voiced = false
-        var quiet = 0
-        var total = 0
+    
+private fun wakeLoop() {
+    val rate = 16000
+    val minBuf = AudioRecord.getMinBufferSize(
+        rate,
+        AudioFormat.CHANNEL_IN_MONO,
+        AudioFormat.ENCODING_PCM_16BIT
+    )
 
-        fun put(s: ShortArray, n: Int) {
-            val bb = ByteBuffer.allocate(n * 2).order(ByteOrder.LITTLE_ENDIAN)
-            for (k in 0 until n) bb.putShort(s[k])
-            clip.write(bb.array())
-            total += n
-        }
+    var ar: AudioRecord? = null
+    val chunk = ShortArray(1600)
+    val pre = java.util.ArrayDeque<ShortArray>()
+    val clip = ByteArrayOutputStream()
 
-        while (running) {
-            try {
-                if (paused || speaking || busy) {
-                    if (ar != null) {
-                        try { ar.stop() } catch (e: Exception) {}
-                        ar.release()
-                        ar = null
-                    }
-                    voiced = false; quiet = 0; total = 0; clip.reset(); pre.clear()
-                    Thread.sleep(300)
+    var voiced = false
+    var quiet = 0
+    var total = 0
+
+    fun put(s: ShortArray, n: Int) {
+        val bb = ByteBuffer.allocate(n * 2).order(ByteOrder.LITTLE_ENDIAN)
+        for (k in 0 until n) bb.putShort(s[k])
+        clip.write(bb.array())
+        total += n
+    }
+
+    while (running) {
+        try {
+            if (paused || speaking || busy) {
+                try { ar?.stop() } catch (_: Exception) {}
+                ar?.release()
+                ar = null
+
+                voiced = false
+                quiet = 0
+                total = 0
+                clip.reset()
+                pre.clear()
+
+                Thread.sleep(300)
+                continue
+            }
+
+            if (ar == null) {
+                if (ContextCompat.checkSelfPermission(
+                        this,
+                        Manifest.permission.RECORD_AUDIO
+                    ) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    Thread.sleep(2000)
                     continue
                 }
-                if (ar == null) {
-                    if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                        Thread.sleep(2000); continue
-                    }
-                    val a = AudioRecord(MediaRecorder.AudioSource.MIC, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, 16000))
-                    if (a.state != AudioRecord.STATE_INITIALIZED) { a.release(); Thread.sleep(1500); continue }
-                    a.startRecording()
-                    ar = a
-                }
-                val a = ar ?: continue
-                val n = a.read(chunk, 0, chunk.size)
-                if (n <= 0) continue
-                var sum = 0.0
-                for (k in 0 until n) sum += chunk[k].toDouble() * chunk[k]
-                val rms = sqrt(sum / n)
 
-                if (rms > 1800) {
-                    if (!voiced) {
-                        voiced = true
-                        for (p in pre) put(p, p.size)
-                        pre.clear()
-                    }
-                    quiet = 0
-                    put(chunk, n)
-                } else if (voiced) {
-                    put(chunk, n)
-                    quiet++
-                } else {
-                    pre.addLast(chunk.copyOf(n))
-                    if (pre.size > 3) pre.removeFirst()
-                }
+                val a = AudioRecord(
+                    MediaRecorder.AudioSource.MIC,
+                    rate,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    maxOf(minBuf, 16000)
+                )
 
-                if (voiced && (quiet >= 7 || total > rate * 8)) {
-                    val pcm = clip.toByteArray()
-                    val len = total
-                    voiced = false; quiet = 0; total = 0; clip.reset()
-                    try { a.stop() } catch (e: Exception) {}
+                if (a.state != AudioRecord.STATE_INITIALIZED) {
                     a.release()
-                    ar = null
-                    if (len >= 5600) handleClip(pcm)
+                    Thread.sleep(1500)
+                    continue
                 }
-            } catch (e: Exception) {
-                try { Thread.sleep(1000) } catch (x: Exception) {}
+
+                a.startRecording()
+                ar = a
             }
+
+            val a = ar ?: continue
+            val n = a.read(chunk, 0, chunk.size)
+            if (n <= 0) continue
+
+            // Offline wake-word detection
+            if (System.currentTimeMillis() >= awaitUntil) {
+                val stream = keywordStream
+                val spotter = keywordSpotter
+
+                if (stream != null && spotter != null) {
+                    val samples = FloatArray(n) { index ->
+                        chunk[index] / 32768.0f
+                    }
+
+                    stream.acceptWaveform(samples, rate)
+
+                    while (spotter.isReady(stream)) {
+                        spotter.decode(stream)
+                    }
+
+                    val result = spotter.getResult(stream)
+
+                    if (result.keyword.isNotBlank()) {
+                        spotter.reset(stream)
+
+                        awaitUntil = System.currentTimeMillis() + 15000
+
+                        voiced = false
+                        quiet = 0
+                        total = 0
+                        clip.reset()
+                        pre.clear()
+
+                        say("Yes Boss")
+                        continue
+                    }
+                }
+            }
+
+            var sum = 0.0
+            for (k in 0 until n) {
+                sum += chunk[k].toDouble() * chunk[k]
+            }
+
+            val rms = sqrt(sum / n)
+
+            if (rms > 1800) {
+                if (!voiced) {
+                    voiced = true
+                    for (p in pre) put(p, p.size)
+                    pre.clear()
+                }
+
+                quiet = 0
+                put(chunk, n)
+
+            } else if (voiced) {
+                put(chunk, n)
+                quiet++
+
+            } else {
+                pre.addLast(chunk.copyOf(n))
+                if (pre.size > 3) pre.removeFirst()
+            }
+
+            if (voiced && (quiet >= 7 || total > rate * 8)) {
+                val pcm = clip.toByteArray()
+                val len = total
+
+                voiced = false
+                quiet = 0
+                total = 0
+                clip.reset()
+
+                if (len >= 5600) {
+                    handleClip(pcm)
+                }
+            }
+
+        } catch (e: Exception) {
+            android.util.Log.e("VictorKWS", "Audio error", e)
+            try { Thread.sleep(1000) } catch (_: Exception) {}
         }
-        try { ar?.stop() } catch (e: Exception) {}
-        ar?.release()
     }
+
+    try { ar?.stop() } catch (_: Exception) {}
+    ar?.release()
+}
+
 
     private fun wav(pcm: ByteArray): ByteArray {
         val h = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
