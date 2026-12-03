@@ -449,6 +449,32 @@ private fun handleClip(pcm: ByteArray) {
 
             if (System.currentTimeMillis() >= awaitUntil) return@post
 
+            val pending = pendingCall
+
+if (pending != null) {
+    val answer = local(text)
+
+    pendingCall = null
+    awaitUntil = 0
+
+    when (answer) {
+        "ACCEPT" -> {
+            say("Theek hai, call laga raha hoon")
+            handler.postDelayed({
+                placeCall(pending.second)
+            }, 1500)
+        }
+
+        "REJECT" -> {
+            say("Theek hai Boss, call nahi lagaunga")
+        }
+
+        else -> {
+            say("Samajh nahi aaya. Haan ya nahi boliye")
+        }
+    }
+    return@post
+}
             awaitUntil = 0
             runCommand(text, key)
         }
@@ -466,27 +492,41 @@ private fun handleClip(pcm: ByteArray) {
         say("Yes Boss")
     }
 }
-    private fun runCommand(text: String, k: String, pre: List<String>? = null) {
-    var names = pre ?: localNames(text)
+    
+private var pendingCall: Pair<String, String>? = null
+
+private fun runCommand(
+    text: String,
+    k: String,
+    pre: List<String>? = null
+) {
+    val names = pre ?: localNames(text)
+
     if (names.isEmpty()) {
-        names = localNames(text)
+        say("Kiska number call karna hai Boss?")
+        return
     }
-    if (names.isEmpty()) { say("Samajh nahi aaya"); return }
 
     var found: Pair<String, String>? = null
     var triedName = ""
-    for (n in names) {
-        triedName = n
-        found = findContact(n)
+
+    for (name in names) {
+        triedName = name
+        found = findContact(name)
         if (found != null) break
     }
-    val f = found
-    if (f == null) {
+
+    val contact = found
+
+    if (contact == null) {
         say("$triedName naam ka contact nahi mila")
-    } else {
-        say("${f.first} ko call kar raha hoon")
-        handler.postDelayed({ placeCall(f.second) }, 2000)
+        return
     }
+
+    pendingCall = contact
+    awaitUntil = System.currentTimeMillis() + 12000
+
+    say("${contact.first} ko call karna hai? Haan ya nahi boliye")
 }
     
 @SuppressLint("MissingPermission")
@@ -749,10 +789,19 @@ private fun placeCall(number: String) {
     }
 
     override fun onDestroy() {
-        running = false
-        try { unregisterReceiver(receiver) } catch (e: Exception) {}
-        stopRecorder()
-        tts?.shutdown()
-        super.onDestroy()
-    }
+    running = false
+
+    try { unregisterReceiver(receiver) } catch (e: Exception) {}
+
+    stopRecorder()
+
+    try {
+        keywordStream?.release()
+        keywordStream = null
+        keywordSpotter?.release()
+        keywordSpotter = null
+    } catch (e: Exception) {}
+
+    tts?.shutdown()
+    super.onDestroy()
 }
