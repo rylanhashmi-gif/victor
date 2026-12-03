@@ -161,7 +161,7 @@ class CallService : Service() {
                     if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                         Thread.sleep(2000); continue
                     }
-                    val a = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, 16000))
+                    val a = AudioRecord(MediaRecorder.AudioSource.MIC, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, 16000))
                     if (a.state != AudioRecord.STATE_INITIALIZED) { a.release(); Thread.sleep(1500); continue }
                     a.startRecording()
                     ar = a
