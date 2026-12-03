@@ -793,3 +793,4 @@ private fun placeCall(number: String) {
     tts?.shutdown()
     super.onDestroy()
 }
+}
