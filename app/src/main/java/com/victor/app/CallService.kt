@@ -279,26 +279,46 @@ class CallService : Service() {
         handler.postDelayed({ placeCall(f.second) }, 2000)
     }
 }
-    @SuppressLint("MissingPermission")
+    
+@SuppressLint("MissingPermission")
 private fun placeCall(number: String) {
-    // Number saaf karo - space, - , + sab sahi karo
-    val cleanNumber = number.replace(" ", "").replace("-", "")
-    handler.post {
-        【entity-android¦canonical_name=Android】.widget.Toast.makeText(this, "Calling: $cleanNumber", 【entity-android¦canonical_name=Android】.widget.Toast.LENGTH_LONG).show()
+    if (ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.CALL_PHONE
+        ) != PackageManager.PERMISSION_GRANTED
+    ) {
+        say("Phone call permission nahi mili. App settings mein Phone permission allow karo.")
+        return
     }
+
+    val cleanNumber = number.replace(" ", "").replace("-", "")
+
     try {
-        // Ye wala tarika har phone me chalta hai
-        val intent = Intent(Intent.ACTION_CALL)
-        intent.data = Uri.parse("tel:$cleanNumber")
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val intent = Intent(Intent.ACTION_CALL).apply {
+            data = Uri.parse("tel:$cleanNumber")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
         startActivity(intent)
+
+        handler.post {
+            android.widget.Toast.makeText(
+                this,
+                "Calling: $cleanNumber",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+        }
     } catch (e: Exception) {
         handler.post {
-            【entity-android¦canonical_name=Android】.widget.Toast.makeText(this, "Call fail: ${e.message}", 【entity-android¦canonical_name=Android】.widget.Toast.LENGTH_LONG).show()
+            android.widget.Toast.makeText(
+                this,
+                "Call failed: ${e.message}",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
         }
-        say("Call nahi lagi, permission check karo")
+        say("Call nahi lagi. Permission check karo.")
     }
 }
+
 
     private fun findContact(name: String): Pair<String, String>? {
     if (name.isBlank()) return null
