@@ -407,30 +407,54 @@ private fun wakeLoop() {
     return words.any { it in listOf("victor", "viktor", "विक्टर", "विकटर") }
 }
 
-    private fun handleClip(pcm: ByteArray) {
-    val now2 = System.currentTimeMillis()
-    // Agar Yes Boss ke baad bol rahe ho, to mat roko
-    if (now2 < awaitUntil) {
-        lastClipTime = now2
-    } else {
-        if (now2 - lastClipTime < 2000) return
-        lastClipTime = now2
-    }
-
-    val k = getSharedPreferences("victor", MODE_PRIVATE).getString("groq", "") ?: ""
-    if (k.isEmpty()) return
-    val text = try { transcribe(wav(pcm), "a.wav", "audio/wav", k, WAKE_PROMPT) } catch (e: Exception) { "" }
-    if (text.isBlank()) return
-
-    // DEBUG: Tumne kya bola, ye Toast me dikhega
-    handler.post { android.widget.Toast.makeText(this, "Suna: $text", android.widget.Toast.LENGTH_LONG).show() }
-
+    
+private fun handleClip(pcm: ByteArray) {
     val now = System.currentTimeMillis()
-    if (now < awaitUntil) {
+
+    // Wake word ke baad hi transcription
+    if (now >= awaitUntil) return
+
+    if (now - lastClipTime < 1000) return
+    lastClipTime = now
+
+    val key = getSharedPreferences("victor", MODE_PRIVATE)
+        .getString("groq", "") ?: ""
+
+    if (key.isEmpty()) {
         awaitUntil = 0
-        runCommand(text, k)
+        say("Groq key nahi mili")
         return
     }
+
+    Thread {
+        val text = try {
+            transcribe(
+                wav(pcm),
+                "a.wav",
+                "audio/wav",
+                key,
+                WAKE_PROMPT
+            )
+        } catch (e: Exception) {
+            ""
+        }
+
+        handler.post {
+            if (text.isBlank()) {
+                if (System.currentTimeMillis() < awaitUntil) {
+                    say("Dobara boliye Boss")
+                }
+                return@post
+            }
+
+            if (System.currentTimeMillis() >= awaitUntil) return@post
+
+            awaitUntil = 0
+            runCommand(text, key)
+        }
+    }.start()
+}
+
     if (!hasWake(text)) return
     // Pehle local se naam nikaalo, Groq ki zaroorat nahi
     val names = localNames(text)
