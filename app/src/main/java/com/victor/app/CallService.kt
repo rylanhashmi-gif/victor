@@ -481,18 +481,6 @@ if (pending != null) {
     }.start()
 }
 
-    if (!hasWake(text)) return
-    // Pehle local se naam nikaalo, Groq ki zaroorat nahi
-    val names = localNames(text)
-    if (names.isNotEmpty()) {
-        runCommand(text, k, names)
-    } else {
-        awaitUntil = System.currentTimeMillis() + 15000
-        playBeep()
-        say("Yes Boss")
-    }
-}
-    
 private var pendingCall: Pair<String, String>? = null
 
 private fun runCommand(
@@ -532,7 +520,7 @@ private fun runCommand(
 @SuppressLint("MissingPermission")
 private fun placeCall(number: String) {
     if (ContextCompat.checkSelfPermission(
-            this,
+            this, 
             Manifest.permission.CALL_PHONE
         ) != PackageManager.PERMISSION_GRANTED
     ) {
