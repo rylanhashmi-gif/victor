@@ -1,5 +1,10 @@
 package com.victor.app
 
+import com.k2fsa.sherpa.onnx.KeywordSpotter
+import com.k2fsa.sherpa.onnx.KeywordSpotterConfig
+import com.k2fsa.sherpa.onnx.FeatureConfig
+import com.k2fsa.sherpa.onnx.OnlineModelConfig
+import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.NotificationChannel
@@ -48,6 +53,8 @@ class CallService : Service() {
     private var busy = false
     private var lastNumber: String? = null
     private var tries = 0
+    private var keywordSpotter: KeywordSpotter? = null
+    private var keywordStream: com.k2fsa.sherpa.onnx.OnlineStream? = null
 
     @Volatile private var running = true
     @Volatile private var paused = false
@@ -80,11 +87,49 @@ class CallService : Service() {
                 })
             }
         }
+        
+private fun initKeywordSpotter() {
+    try {
+        val modelDir = "kws/model"
+
+        val config = KeywordSpotterConfig(
+            featConfig = FeatureConfig(
+                sampleRate = 16000,
+                featureDim = 80
+            ),
+            modelConfig = OnlineModelConfig(
+                transducer = OnlineTransducerModelConfig(
+                    encoder = "$modelDir/encoder-epoch-12-avg-2-chunk-16-left-64.onnx",
+                    decoder = "$modelDir/decoder-epoch-12-avg-2-chunk-16-left-64.onnx",
+                    joiner = "$modelDir/joiner-epoch-12-avg-2-chunk-16-left-64.onnx"
+                ),
+                tokens = "$modelDir/tokens.txt",
+                modelType = "zipformer2",
+                numThreads = 2
+            ),
+            keywordsFile = "$modelDir/keywords.txt"
+        )
+
+        keywordSpotter = KeywordSpotter(
+            assetManager = assets,
+            config = config
+        )
+
+        keywordStream = keywordSpotter?.createStream()
+
+        android.util.Log.i("VictorKWS", "Offline wake word ready")
+
+    } catch (e: Exception) {
+        android.util.Log.e("VictorKWS", "Initialization failed", e)
+    }
+}
+
         ContextCompat.registerReceiver(
             this, receiver,
             IntentFilter(TelephonyManager.ACTION_PHONE_STATE_CHANGED),
             ContextCompat.RECEIVER_EXPORTED
         )
+        initKeywordSpotter()
         Thread { try { wakeLoop() } catch (e: Exception) {} }.start()
     }
 
