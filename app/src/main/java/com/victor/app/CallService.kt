@@ -45,6 +45,7 @@ import java.nio.ByteOrder
 import java.util.Locale
 import kotlin.math.sqrt
 
+
 class CallService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
@@ -53,6 +54,7 @@ class CallService : Service() {
     private var busy = false
     private var lastNumber: String? = null
     private var tries = 0
+
     private var keywordSpotter: KeywordSpotter? = null
     private var keywordStream: com.k2fsa.sherpa.onnx.OnlineStream? = null
 
@@ -62,94 +64,140 @@ class CallService : Service() {
     @Volatile private var awaitUntil = 0L
     @Volatile private var lastClipTime = 0L
 
-    private val YN_PROMPT = "haan, ha, na, nahi, utha lo, ok karo, thik hai, connect karo, rehne do, baad mein"
+    private val YN_PROMPT =
+        "haan, ha, na, nahi, utha lo, ok karo, thik hai, connect karo, rehne do, baad mein"
+
     private val WAKE_PROMPT = "Victor, kisi ko call karo"
 
     override fun onBind(i: Intent?): IBinder? = null
+
     override fun onStartCommand(i: Intent?, f: Int, id: Int) = START_STICKY
 
     override fun onCreate() {
         super.onCreate()
         startAsForeground()
+
         tts = TextToSpeech(this) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 tts?.language = Locale("hi", "IN")
                 tts?.setPitch(0.85f)
                 tts?.setSpeechRate(0.95f)
-                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(id: String?) { speaking = true }
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(id: String?) { speaking = false }
-                    override fun onDone(id: String?) {
-                        handler.postDelayed({ speaking = false }, 400)
-                        if (id == "ask") handler.post { listen() }
+
+                tts?.setOnUtteranceProgressListener(
+                    object : UtteranceProgressListener() {
+
+                        override fun onStart(id: String?) {
+                            speaking = true
+                        }
+
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(id: String?) {
+                            speaking = false
+                        }
+
+                        override fun onDone(id: String?) {
+                            handler.postDelayed({
+                                speaking = false
+                            }, 400)
+
+                            if (id == "ask") {
+                                handler.post { listen() }
+                            }
+                        }
                     }
-                })
+                )
             }
         }
-        
-private fun initKeywordSpotter() {
-    try {
-        val modelDir = "kws/model"
-
-        val config = KeywordSpotterConfig(
-            featConfig = FeatureConfig(
-                sampleRate = 16000,
-                featureDim = 80
-            ),
-            modelConfig = OnlineModelConfig(
-                transducer = OnlineTransducerModelConfig(
-                    encoder = "$modelDir/encoder-epoch-12-avg-2-chunk-16-left-64.onnx",
-                    decoder = "$modelDir/decoder-epoch-12-avg-2-chunk-16-left-64.onnx",
-                    joiner = "$modelDir/joiner-epoch-12-avg-2-chunk-16-left-64.onnx"
-                ),
-                tokens = "$modelDir/tokens.txt",
-                modelType = "zipformer2",
-                numThreads = 2
-            ),
-            keywordsFile = "$modelDir/keywords.txt"
-        )
-
-        keywordSpotter = KeywordSpotter(
-            assetManager = assets,
-            config = config
-        )
-
-        keywordStream = keywordSpotter?.createStream()
-
-        android.util.Log.i("VictorKWS", "Offline wake word ready")
-
-    } catch (e: Exception) {
-        android.util.Log.e("VictorKWS", "Initialization failed", e)
-    }
-}
 
         ContextCompat.registerReceiver(
-            this, receiver,
+            this,
+            receiver,
             IntentFilter(TelephonyManager.ACTION_PHONE_STATE_CHANGED),
             ContextCompat.RECEIVER_EXPORTED
         )
+
         initKeywordSpotter()
-        Thread { try { wakeLoop() } catch (e: Exception) {} }.start()
+
+        Thread {
+            try {
+                wakeLoop()
+            } catch (e: Exception) {
+                android.util.Log.e("VictorKWS", "Wake loop failed", e)
+            }
+        }.start()
+    }
+
+    private fun initKeywordSpotter() {
+        try {
+            val modelDir = "kws/model"
+
+            val config = KeywordSpotterConfig(
+                featConfig = FeatureConfig(
+                    sampleRate = 16000,
+                    featureDim = 80
+                ),
+                modelConfig = OnlineModelConfig(
+                    transducer = OnlineTransducerModelConfig(
+                        encoder = "$modelDir/encoder-epoch-12-avg-2-chunk-16-left-64.onnx",
+                        decoder = "$modelDir/decoder-epoch-12-avg-2-chunk-16-left-64.onnx",
+                        joiner = "$modelDir/joiner-epoch-12-avg-2-chunk-16-left-64.onnx"
+                    ),
+                    tokens = "$modelDir/tokens.txt",
+                    modelType = "zipformer2",
+                    numThreads = 2
+                ),
+                keywordsFile = "$modelDir/keywords.txt"
+            )
+
+            keywordSpotter = KeywordSpotter(
+                assetManager = assets,
+                config = config
+            )
+
+            keywordStream = keywordSpotter?.createStream()
+
+            android.util.Log.i(
+                "VictorKWS",
+                "Offline wake word ready"
+            )
+
+        } catch (e: Exception) {
+            android.util.Log.e(
+                "VictorKWS",
+                "Initialization failed",
+                e
+            )
+        }
     }
 
     private val receiver = object : BroadcastReceiver() {
+
         override fun onReceive(c: Context?, i: Intent?) {
             val state = i?.getStringExtra(TelephonyManager.EXTRA_STATE)
+
             @Suppress("DEPRECATION")
-            val num = i?.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)
+            val num = i?.getStringExtra(
+                TelephonyManager.EXTRA_INCOMING_NUMBER
+            )
+
             if (state == TelephonyManager.EXTRA_STATE_RINGING) {
                 paused = true
-                if (!num.isNullOrEmpty()) lastNumber = num
+
+                if (!num.isNullOrEmpty()) {
+                    lastNumber = num
+                }
+
                 if (!busy) {
                     busy = true
                     tries = 0
                     handler.postDelayed({ announce() }, 300)
                 }
+
             } else if (state == TelephonyManager.EXTRA_STATE_OFFHOOK) {
                 paused = true
                 speaking = false
                 tts?.stop()
+
             } else if (state == TelephonyManager.EXTRA_STATE_IDLE) {
                 paused = false
                 busy = false
@@ -162,14 +210,25 @@ private fun initKeywordSpotter() {
 
     private fun playBeep() {
         try {
-            val toneGen = ToneGenerator(AudioManager.STREAM_MUSIC, 100)
+            val toneGen = ToneGenerator(
+                AudioManager.STREAM_MUSIC,
+                100
+            )
             toneGen.startTone(ToneGenerator.TONE_CDMA_PIP, 150)
-        } catch (e: Exception) {}
+        } catch (e: Exception) {
+        }
     }
 
     private fun say(t: String) {
         speaking = true
-        handler.post { tts?.speak(t, TextToSpeech.QUEUE_FLUSH, null, "say") }
+        handler.post {
+            tts?.speak(
+                t,
+                TextToSpeech.QUEUE_FLUSH,
+                null,
+                "say"
+            )
+        }
     }
 
     private fun wakeLoop() {
