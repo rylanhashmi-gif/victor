@@ -189,7 +189,7 @@ class CallService : Service() {
                 if (!busy) {
                     busy = true
                     tries = 0
-                    handler.postDelayed({ announce() }, 300)
+                    handler.postDelayed({ announce() }, 100)
                 }
 
             } else if (state == TelephonyManager.EXTRA_STATE_OFFHOOK) {
@@ -346,7 +346,7 @@ private fun wakeLoop() {
 
             val rms = sqrt(sum / n)
 
-            if (rms > 1800) {
+            if (rms > 800) {
                 if (!voiced) {
                     voiced = true
                     for (p in pre) put(p, p.size)
@@ -629,7 +629,7 @@ private fun placeCall(number: String) {
     private fun announce() {
         if (!busy) return
         val name = contactName(lastNumber) ?: "Unknown number"
-        tts?.speak("Boss, $name ki call hai. Receive karni hai?", TextToSpeech.QUEUE_FLUSH, null, "ask")
+        tts?.speak("Sir, $name ki call hai. Connect kardu?", TextToSpeech.QUEUE_FLUSH, null, "ask")
     }
 
     @Suppress("DEPRECATION")
