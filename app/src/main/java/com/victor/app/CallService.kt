@@ -66,7 +66,12 @@ class CallService : Service() {
 
     private val YN_PROMPT =
     "karo, kar do, okay karo, haan, han, ha, haa, connect karo, accept Karo, हाँ, हां, हा, हाँ जी, yes, ji, ok, theek hai, nahi, nahin, na, no, mat karo, mat karna, rehne do, baad mein, not accept, I am busy, नहीं, नही, ना, मत करो"
-    private val WAKE_PROMPT = "Victor, kisi ko call karo"
+    private val WAKE_PROMPT =
+    "Victor. Open YouTube, You Tube, Tube, WhatsApp, Whats App, " +
+    "Chrome, Google, Camera, Gallery, Photos, Settings, Play Store. " +
+    "यूट्यूब खोलो, ट्यूब खोलो, व्हाट्सएप खोलो, क्रोम खोलो, " +
+    "कैमरा खोलो, गैलरी खोलो, सेटिंग्स खोलो। " +
+    "Kisi ko call karo, contact ko phone lagao."
 
     override fun onBind(i: Intent?): IBinder? = null
 
