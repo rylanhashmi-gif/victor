@@ -520,39 +520,23 @@ private fun runCommand(
 @SuppressLint("MissingPermission")
 private fun placeCall(number: String) {
     if (ContextCompat.checkSelfPermission(
-            this, 
+            this,
             Manifest.permission.CALL_PHONE
         ) != PackageManager.PERMISSION_GRANTED
     ) {
-        say("Phone call permission nahi mili. App settings mein Phone permission allow karo.")
+        say("Phone permission allow karo")
         return
     }
 
     val cleanNumber = number.replace(" ", "").replace("-", "")
 
     try {
-        val intent = Intent(Intent.ACTION_CALL).apply {
-            data = Uri.parse("tel:$cleanNumber")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        startActivity(intent)
-
-        handler.post {
-            android.widget.Toast.makeText(
-                this,
-                "Calling: $cleanNumber",
-                android.widget.Toast.LENGTH_LONG
-            ).show()
-        }
+        val telecom = getSystemService(TelecomManager::class.java)
+        telecom.placeCall(Uri.parse("tel:$cleanNumber"), Bundle())
+        say("Call connect karne ki koshish kar raha hoon")
     } catch (e: Exception) {
-        handler.post {
-            android.widget.Toast.makeText(
-                this,
-                "Call failed: ${e.message}",
-                android.widget.Toast.LENGTH_LONG
-            ).show()
-        }
-        say("Call nahi lagi. Permission check karo.")
+        android.util.Log.e("VictorCall", "Call failed", e)
+        say("Call nahi lagi. Phone permission check karo")
     }
 }
 
