@@ -426,6 +426,7 @@ private fun handleClip(pcm: ByteArray) {
         return
     }
 
+    val prompt = if (pendingCall != null) YN_PROMPT else WAKE_PROMPT
     Thread {
         val text = try {
             transcribe(
@@ -433,7 +434,7 @@ private fun handleClip(pcm: ByteArray) {
                 "a.wav",
                 "audio/wav",
                 key,
-                WAKE_PROMPT
+                prompt
             )
         } catch (e: Exception) {
             ""
@@ -452,13 +453,10 @@ private fun handleClip(pcm: ByteArray) {
             val pending = pendingCall
 
 if (pending != null) {
-    val answer = local(text)
-
-    pendingCall = null
-    awaitUntil = 0
-
-    when (answer) {
+    when (local(text)) {
         "ACCEPT" -> {
+            pendingCall = null
+            awaitUntil = 0
             say("Theek hai, call laga raha hoon")
             handler.postDelayed({
                 placeCall(pending.second)
@@ -466,14 +464,18 @@ if (pending != null) {
         }
 
         "REJECT" -> {
+            pendingCall = null
+            awaitUntil = 0
             say("Theek hai Boss, call nahi lagaunga")
         }
 
         else -> {
+            awaitUntil = System.currentTimeMillis() + 8000
             say("Samajh nahi aaya. Haan ya nahi boliye")
         }
     }
     return@post
+}
 }
             awaitUntil = 0
             runCommand(text, key)
