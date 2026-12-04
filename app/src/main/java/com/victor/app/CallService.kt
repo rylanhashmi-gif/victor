@@ -743,6 +743,7 @@ private fun placeCall(number: String) {
     "thik hai", "theek hai", "ठीक है",
     "connect karo", "कनेक्ट करो"
 )
+        return when {
             no.any { t.contains(it) } -> "REJECT"
             yes.any { t.contains(it) } -> "ACCEPT"
             else -> "UNKNOWN"
