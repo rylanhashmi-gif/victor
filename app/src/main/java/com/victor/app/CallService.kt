@@ -779,7 +779,6 @@ private fun openAppIfRequested(text: String): Boolean {
         c.outputStream.use { o ->
             fun field(n: String, v: String) { o.write("--$b\r\nContent-Disposition: form-data; name=\"$n\"\r\n\r\n$v\r\n".toByteArray()) }
             field("model", "whisper-large-v3-turbo")
-            field("language", "hi")
             field("prompt", prompt)
             o.write(("--$b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"$name\"\r\nContent-Type: $mime\r\n\r\n").toByteArray())
             o.write(data)
