@@ -488,6 +488,10 @@ private fun runCommand(
     k: String,
     pre: List<String>? = null
 ) {
+        if (pre == null && isOpenAppCommand(text)) {
+        openInstalledApp(text)
+        return
+        }
     val names = pre ?: localNames(text)
 
     if (names.isEmpty()) {
@@ -594,6 +598,89 @@ private fun placeCall(number: String) {
         }
     }
     return null
+}
+
+    
+private fun isOpenAppCommand(text: String): Boolean {
+    val t = text.lowercase()
+    val actions = listOf(
+        "open", "kholo", "khol do", "chalao",
+        "start", "launch", "ओपन", "खोलो",
+        "खोल दो", "चालू करो"
+    )
+    return actions.any { t.contains(it) }
+}
+
+private fun openInstalledApp(text: String) {
+    val pm = packageManager
+    val intent = Intent(Intent.ACTION_MAIN)
+        .addCategory(Intent.CATEGORY_LAUNCHER)
+
+    val apps = pm.queryIntentActivities(intent, 0)
+
+    val cleaned = text.lowercase()
+        .replace("victor", " ")
+        .replace("open", " ")
+        .replace("kholo", " ")
+        .replace("khol do", " ")
+        .replace("chalao", " ")
+        .replace("start", " ")
+        .replace("launch", " ")
+        .replace("ओपन", " ")
+        .replace("खोलो", " ")
+        .replace("खोल दो", " ")
+        .replace("चालू करो", " ")
+        .replace(Regex("[^a-z0-9\\u0900-\\u097F ]"), " ")
+        .trim()
+
+    val aliases = mapOf(
+        "यूट्यूब" to "youtube",
+        "व्हाट्सएप" to "whatsapp",
+        "व्हाट्स ऐप" to "whatsapp",
+        "कैमरा" to "camera",
+        "गैलरी" to "gallery",
+        "फोटो" to "photos",
+        "सेटिंग" to "settings",
+        "सेटिंग्स" to "settings",
+        "क्रोम" to "chrome",
+        "ब्राउज़र" to "chrome"
+    )
+
+    val wanted = aliases[cleaned] ?: cleaned
+
+    if (wanted.isBlank()) {
+        say("Kaunsi app kholni hai Boss?")
+        return
+    }
+
+    val match = apps.firstOrNull { info ->
+        val label = info.loadLabel(pm).toString().lowercase()
+        val pkg = info.activityInfo.packageName.lowercase()
+        label.contains(wanted) ||
+            pkg.substringAfterLast('.').contains(wanted.replace(" ", ""))
+    }
+
+    if (match == null) {
+        say("$cleaned app nahi mili Boss")
+        return
+    }
+
+    val launch = pm.getLaunchIntentForPackage(
+        match.activityInfo.packageName
+    )
+
+    if (launch == null) {
+        say("App open nahi ho payi Boss")
+        return
+    }
+
+    try {
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        startActivity(launch)
+    } catch (e: Exception) {
+        android.util.Log.e("VictorApps", "Open failed", e)
+        say("App open nahi ho payi Boss")
+    }
 }
 
     private fun localNames(text: String): List<String> {
