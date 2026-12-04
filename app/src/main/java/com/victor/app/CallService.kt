@@ -365,7 +365,7 @@ private fun wakeLoop() {
                 if (pre.size > 3) pre.removeFirst()
             }
 
-            if (voiced && (quiet >= 7 || total > rate * 8)) {
+            if (voiced && (quiet >= 4 || total > rate * 8)) {
                 val pcm = clip.toByteArray()
                 val len = total
 
@@ -459,7 +459,7 @@ if (pending != null) {
             say("Theek hai, call laga raha hoon")
             handler.postDelayed({
                 placeCall(pending.second)
-            }, 1500)
+            }, 500)
         }
 
         "REJECT" -> {
