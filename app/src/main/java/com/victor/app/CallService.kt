@@ -65,8 +65,7 @@ class CallService : Service() {
     @Volatile private var lastClipTime = 0L
 
     private val YN_PROMPT =
-        "haan, ha, na, nahi, utha lo, ok karo, thik hai, connect karo, rehne do, baad mein"
-
+    "karo, kar do, okay karo, haan, han, ha, haa, connect karo, accept Karo, हाँ, हां, हा, हाँ जी, yes, ji, ok, theek hai, nahi, nahin, na, no, mat karo, mat karna, rehne do, baad mein, not accept, I am busy, नहीं, नही, ना, मत करो"
     private val WAKE_PROMPT = "Victor, kisi ko call karo"
 
     override fun onBind(i: Intent?): IBinder? = null
@@ -515,7 +514,7 @@ private fun runCommand(
     pendingCall = contact
     awaitUntil = System.currentTimeMillis() + 12000
 
-    say("${contact.first} ko call karna hai? Haan ya nahi boliye")
+    say("${contact.first} ko call karni hai?")
 }
     
 @SuppressLint("MissingPermission")
@@ -734,8 +733,16 @@ private fun placeCall(number: String) {
     private fun local(t0: String): String {
         val t = t0.lowercase()
         val no = listOf("nahi", "nahin", "नहीं", "नही", "na", "ना", "mat", "मत", "no", "rehne do", "रहने दो", "baad mein", "बाद में")
-        val yes = listOf("haan", "han", "हाँ", "हां", "हा", "ha", "yes", "utha", "उठा", "ji", "जी", "ok", "thik hai", "theek hai", "ठीक है", "connect karo", "कनेक्ट करो")
-        return when {
+        val yes = listOf(
+    "karo", "करो",
+    "kar do", "कर दो",
+    "accept karo", "एक्सेप्ट करो",
+    "okay karo", "ok karo", "ओके करो",
+    "haan", "han", "हाँ", "हां", "हा", "ha",
+    "yes", "ji", "जी", "ok", "okay",
+    "thik hai", "theek hai", "ठीक है",
+    "connect karo", "कनेक्ट करो"
+)
             no.any { t.contains(it) } -> "REJECT"
             yes.any { t.contains(it) } -> "ACCEPT"
             else -> "UNKNOWN"
