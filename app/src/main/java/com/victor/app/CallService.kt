@@ -493,10 +493,9 @@ private fun runCommand(
     k: String,
     pre: List<String>? = null
 ) {
-        if (pre == null && isOpenAppCommand(text)) {
-        openInstalledApp(text)
-        return
-        }
+        if (pre == null && openAppIfRequested(text)) {
+    return
+}
     val names = pre ?: localNames(text)
 
     if (names.isEmpty()) {
@@ -616,58 +615,60 @@ private fun isOpenAppCommand(text: String): Boolean {
     return actions.any { t.contains(it) }
 }
 
-private fun openInstalledApp(text: String) {
-    val pm = packageManager
-    val intent = Intent(Intent.ACTION_MAIN)
-        .addCategory(Intent.CATEGORY_LAUNCHER)
-
-    val apps = pm.queryIntentActivities(intent, 0)
-
-    val cleaned = text.lowercase()
+private fun openAppIfRequested(text: String): Boolean {
+    val t = text.lowercase()
         .replace("victor", " ")
-        .replace("open", " ")
-        .replace("kholo", " ")
-        .replace("khol do", " ")
-        .replace("chalao", " ")
-        .replace("start", " ")
-        .replace("launch", " ")
-        .replace("ओपन", " ")
-        .replace("खोलो", " ")
-        .replace("खोल दो", " ")
-        .replace("चालू करो", " ")
+        .replace("विक्टर", " ")
         .replace(Regex("[^a-z0-9\\u0900-\\u097F ]"), " ")
+        .replace(Regex("\\s+"), " ")
         .trim()
 
-    val aliases = mapOf(
-        "यूट्यूब" to "youtube",
-        "व्हाट्सएप" to "whatsapp",
-        "व्हाट्स ऐप" to "whatsapp",
-        "कैमरा" to "camera",
-        "गैलरी" to "gallery",
-        "फोटो" to "photos",
-        "सेटिंग" to "settings",
-        "सेटिंग्स" to "settings",
-        "क्रोम" to "chrome",
-        "ब्राउज़र" to "chrome"
+    val appAliases = mapOf(
+        "youtube" to listOf("youtube", "you tube", "youtub", "tube", "यूट्यूब", "ट्यूब"),
+        "whatsapp" to listOf("whatsapp", "what's app", "whats app", "व्हाट्सएप", "व्हाट्स ऐप"),
+        "chrome" to listOf("chrome", "google chrome", "क्रोम"),
+        "camera" to listOf("camera", "कैमरा"),
+        "gallery" to listOf("gallery", "गैलरी"),
+        "photos" to listOf("photos", "photo", "फोटो", "गूगल फोटोज"),
+        "settings" to listOf("settings", "setting", "सेटिंग", "सेटिंग्स"),
+        "play store" to listOf("play store", "playstore", "प्ले स्टोर")
     )
 
-    val wanted = aliases[cleaned] ?: cleaned
+    val actions = listOf(
+        "open", "kholo", "khol", "chalao", "start",
+        "launch", "ओपन", "खोलो", "खोल", "चलाओ",
+        "चालू करो", "खोल दो"
+    )
 
-    if (wanted.isBlank()) {
-        say("Kaunsi app kholni hai Boss?")
-        return
+    val target = appAliases.entries.firstOrNull { entry ->
+        entry.value.any { alias -> t.contains(alias) }
+    } ?: return false
+
+    if (actions.none { t.contains(it) } &&
+        target.key != "youtube" &&
+        target.key != "whatsapp") {
+        return false
     }
+
+    val pm = packageManager
+    val launcher = Intent(Intent.ACTION_MAIN)
+        .addCategory(Intent.CATEGORY_LAUNCHER)
+
+    val apps = pm.queryIntentActivities(launcher, 0)
+    val terms = target.value
 
     val match = apps.firstOrNull { info ->
         val label = info.loadLabel(pm).toString().lowercase()
         val pkg = info.activityInfo.packageName.lowercase()
-        label.contains(wanted) ||
-            pkg.substringAfterLast('.').contains(wanted.replace(" ", ""))
+        terms.any { term ->
+            val clean = term.replace(" ", "")
+            label.contains(term) || pkg.contains(clean)
+        }
     }
 
     if (match == null) {
-        say("$cleaned app nahi mili Boss")
-        return
+        say("${target.key} app nahi mili Boss")
+        return true
     }
 
     val launch = pm.getLaunchIntentForPackage(
@@ -676,7 +677,7 @@ private fun openInstalledApp(text: String) {
 
     if (launch == null) {
         say("App open nahi ho payi Boss")
-        return
+        return true
     }
 
     try {
@@ -686,6 +687,8 @@ private fun openInstalledApp(text: String) {
         android.util.Log.e("VictorApps", "Open failed", e)
         say("App open nahi ho payi Boss")
     }
+
+    return true
 }
 
     private fun localNames(text: String): List<String> {
