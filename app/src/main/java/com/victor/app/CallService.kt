@@ -488,14 +488,31 @@ if (pending != null) {
 
 private var pendingCall: Pair<String, String>? = null
 
+
 private fun runCommand(
     text: String,
     k: String,
     pre: List<String>? = null
 ) {
-        if (pre == null && openAppIfRequested(text)) {
-    return
-}
+    // App command ko pehle handle karo
+    if (pre == null && openAppIfRequested(text)) {
+        return
+    }
+
+    // Bina clear call command ke kisi ko call mat karo
+    val t = text.lowercase()
+
+    val callWords = listOf(
+        "call", "कॉल", "phone lagao", "फोन लगाओ",
+        "call karo", "कॉल करो", "milao", "मिलाओ",
+        "dial", "डायल", "phone karo", "फोन करो"
+    )
+
+    if (pre == null && callWords.none { t.contains(it) }) {
+        say("Boss, command samajh nahi aayi. Dobara boliye.")
+        return
+    }
+
     val names = pre ?: localNames(text)
 
     if (names.isEmpty()) {
@@ -524,6 +541,7 @@ private fun runCommand(
 
     say("${contact.first} ko call karni hai?")
 }
+
     
 @SuppressLint("MissingPermission")
 private fun placeCall(number: String) {
