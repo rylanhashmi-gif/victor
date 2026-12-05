@@ -486,7 +486,101 @@ if (pending != null) {
     }.start()
 }
 
-private var pendingCall: Pair<String, String>? = null
+
+private fun askVictor(question: String, key: String) {
+    if (key.isBlank()) {
+        say("Boss, Groq API key save karo.")
+        return
+    }
+
+    Thread {
+        var answer = ""
+
+        try {
+            val connection = URL(
+                "https://api.groq.com/openai/v1/chat/completions"
+            ).openConnection() as HttpURLConnection
+
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            connection.connectTimeout = 15000
+            connection.readTimeout = 30000
+
+            connection.setRequestProperty(
+                "Authorization", "Bearer $key"
+            )
+            connection.setRequestProperty(
+                "Content-Type", "application/json"
+            )
+
+            val messages = JSONArray()
+                .put(
+                    JSONObject()
+                        .put("role", "system")
+                        .put(
+                            "content",
+                            "You are Victor, a helpful voice assistant. " +
+                            "Reply in simple Hindi or Hinglish. " +
+                            "Keep answers short and clear. " +
+                            "Explain difficult words with examples. " +
+                            "Never invent facts. If unsure, say so."
+                        )
+                )
+                .put(
+                    JSONObject()
+                        .put("role", "user")
+                        .put("content", question)
+                )
+
+            val body = JSONObject()
+                .put("model", "openai/gpt-oss-120b")
+                .put("messages", messages)
+                .put("temperature", 0.4)
+                .put("max_completion_tokens", 350)
+
+            connection.outputStream.use {
+                it.write(body.toString().toByteArray(Charsets.UTF_8))
+            }
+
+            if (connection.responseCode == 200) {
+                val response = connection.inputStream
+                    .bufferedReader().use { it.readText() }
+
+                answer = JSONObject(response)
+                    .getJSONArray("choices")
+                    .getJSONObject(0)
+                    .getJSONObject("message")
+                    .optString("content")
+            } else {
+                android.util.Log.e(
+                    "VictorAI",
+                    "API error: ${connection.responseCode}"
+                )
+            }
+
+            connection.disconnect()
+
+        } catch (e: Exception) {
+            android.util.Log.e("VictorAI", "AI error", e)
+        }
+
+        handler.post {
+            val cleanAnswer = answer
+                .replace(Regex("[*#]"), "")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+                .take(900)
+
+            if (cleanAnswer.isBlank()) {
+                say("Boss, abhi jawab nahi mil paya. Internet check karo.")
+            } else {
+                say(cleanAnswer)
+            }
+        }
+    }.start()
+}
+
+    private var pendingCall: Pair<String, String>? = null
 
 
 private fun runCommand(
