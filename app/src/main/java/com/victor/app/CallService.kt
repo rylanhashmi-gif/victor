@@ -333,7 +333,7 @@ private fun wakeLoop() {
                     if (result.keyword.isNotBlank()) {
                         spotter.reset(stream)
 
-                        awaitUntil = System.currentTimeMillis() + 15000
+                        awaitUntil = System.currentTimeMillis() + 5000
 
                         voiced = false
                         quiet = 0
