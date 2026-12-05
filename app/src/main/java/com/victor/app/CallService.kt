@@ -509,10 +509,9 @@ private fun runCommand(
     )
 
     if (pre == null && callWords.none { t.contains(it) }) {
-        say("Boss, command samajh nahi aayi. Dobara boliye.")
-        return
-    }
-
+    askVictor(text, k)
+    return
+}
     val names = pre ?: localNames(text)
 
     if (names.isEmpty()) {
