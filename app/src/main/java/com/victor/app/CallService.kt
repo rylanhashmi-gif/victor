@@ -449,11 +449,9 @@ private fun handleClip(pcm: ByteArray) {
 
         handler.post {
             if (text.isBlank()) {
-                if (System.currentTimeMillis() < awaitUntil) {
-                    say("Dobara boliye Boss")
-                }
-                return@post
-            }
+    awaitUntil = 0
+    return@post
+}
 
             if (System.currentTimeMillis() >= awaitUntil) return@post
 
