@@ -333,7 +333,7 @@ private fun wakeLoop() {
                     if (result.keyword.isNotBlank()) {
                         spotter.reset(stream)
 
-                        awaitUntil = System.currentTimeMillis() + 5000
+                        awaitUntil = System.currentTimeMillis() + 15000
 
                         voiced = false
                         quiet = 0
@@ -354,7 +354,7 @@ private fun wakeLoop() {
 
             val rms = sqrt(sum / n)
 
-            if (rms > 800) {
+            if (rms > 450) {
                 if (!voiced) {
                     voiced = true
                     for (p in pre) put(p, p.size)
@@ -837,7 +837,7 @@ private fun openAppIfRequested(text: String): Boolean {
     private fun announce() {
         if (!busy) return
         val name = contactName(lastNumber) ?: "Unknown number"
-        tts?.speak("Sir, $name ki call hai. Connect kardu?", TextToSpeech.QUEUE_FLUSH, null, "ask")
+        tts?.speak("Sir, $name ki call hai. Connect karni hai?", TextToSpeech.QUEUE_FLUSH, null, "ask")
     }
 
     @Suppress("DEPRECATION")
