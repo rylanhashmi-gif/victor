@@ -1,0 +1,27 @@
+name: Generate Victor Signing Key
+
+on:
+  workflow_dispatch:
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate Keystore
+        run: |
+          keytool -genkeypair \
+            -v \
+            -keystore victor-release.jks \
+            -alias victor \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -storepass "${{ secrets.VICTOR_KEYSTORE_PASSWORD }}" \
+            -keypass "${{ secrets.VICTOR_KEY_PASSWORD }}" \
+            -dname "CN=Victor, OU=App, O=Victor, L=India, S=UP, C=IN"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: victor-signing-key
+          path: victor-release.jks
+          retention-days: 1
