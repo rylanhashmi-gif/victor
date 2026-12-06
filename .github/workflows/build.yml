@@ -57,7 +57,7 @@ jobs:
 
           cat "$MODEL/keywords.txt"
 
-      -       - name: Build Victor APK
+      - name: Build Victor APK
         run: gradle assembleDebug
 
       - name: Check APK Signature
