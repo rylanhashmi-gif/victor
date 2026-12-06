@@ -57,8 +57,13 @@ jobs:
 
           cat "$MODEL/keywords.txt"
 
-      - name: Build Victor APK
+      -       - name: Build Victor APK
         run: gradle assembleDebug
+
+      - name: Check APK Signature
+        run: |
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          $ANDROID_HOME/build-tools/34.0.0/apksigner verify --print-certs "$APK"
 
       - uses: actions/upload-artifact@v4
         with:
