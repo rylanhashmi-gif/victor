@@ -537,7 +537,8 @@ private fun askVictor(question: String, key: String) {
                 .put("model", "openai/gpt-oss-120b")
                 .put("messages", messages)
                 .put("temperature", 0.4)
-                .put("max_completion_tokens", 350)
+                .put("max_completion_tokens", 1500)
+                .put("reasoning_effort", "low")
 
             connection.outputStream.use {
                 it.write(body.toString().toByteArray(Charsets.UTF_8))
