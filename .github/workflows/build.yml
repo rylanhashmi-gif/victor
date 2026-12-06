@@ -1,5 +1,4 @@
-
-name: Build APK
+name: Build Victor Signed APK
 
 on:
   workflow_dispatch:
@@ -26,11 +25,17 @@ jobs:
         with:
           gradle-version: 8.7
 
+      - name: Restore Signing Keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.VICTOR_KEYSTORE_BASE64 }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 --decode > victor-release.jks
+          test -s victor-release.jks
+
       - name: Download English Wake Word Model
         run: |
           MODEL=sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01
           URL=https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/$MODEL.tar.bz2
-
           mkdir -p app/src/main/assets/kws
           curl -L "$URL" -o model.tar.bz2
           tar -xjf model.tar.bz2
@@ -40,14 +45,9 @@ jobs:
       - name: Generate Victor Keywords
         run: |
           git clone --depth 1 https://github.com/k2-fsa/sherpa-onnx.git sherpa-src
-
           MODEL=app/src/main/assets/kws/model
-
           printf "VICTOR\nHEY VICTOR\n" > keywords_raw.txt
-
           python -m pip install sherpa-onnx sentencepiece pypinyin
-          python -c "import sherpa_onnx; print('Sherpa installed successfully')"
-
           python sherpa-src/scripts/text2token.py \
             --text keywords_raw.txt \
             --tokens "$MODEL/tokens.txt" \
@@ -55,17 +55,18 @@ jobs:
             --bpe-model "$MODEL/bpe.model" \
             --output "$MODEL/keywords.txt"
 
-          cat "$MODEL/keywords.txt"
+      - name: Build Signed Release APK
+        env:
+          VICTOR_KEYSTORE_PASSWORD: ${{ secrets.VICTOR_KEYSTORE_PASSWORD }}
+          VICTOR_KEY_PASSWORD: ${{ secrets.VICTOR_KEY_PASSWORD }}
+        run: gradle assembleRelease
 
-      - name: Build Victor APK
-        run: gradle assembleDebug
-
-      - name: Check APK Signature
+      - name: Verify APK Signature
         run: |
-          APK=app/build/outputs/apk/debug/app-debug.apk
+          APK=app/build/outputs/apk/release/app-release.apk
           $ANDROID_HOME/build-tools/34.0.0/apksigner verify --print-certs "$APK"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: victor-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: victor-signed-release-apk
+          path: app/build/outputs/apk/release/*.apk
