@@ -277,8 +277,8 @@ fun releaseAudioEffects() {
     while (running) {
         try {
             if (paused || speaking || busy) {
-                try { ar?.stop() } catch (_: Exception) {}
                 releaseAudioEffects()
+                try { ar?.stop() } catch (_: Exception) {}
                 ar?.release()
                 ar = null
 
