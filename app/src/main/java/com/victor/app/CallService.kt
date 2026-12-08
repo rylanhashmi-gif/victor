@@ -21,6 +21,8 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.ToneGenerator
 import android.media.AudioManager
+import android.media.audiofx.NoiseSuppressor
+import android.media.audiofx.AutomaticGainControl
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -248,6 +250,15 @@ private fun wakeLoop() {
     )
 
     var ar: AudioRecord? = null
+    var noiseSuppressor: NoiseSuppressor? = null
+var automaticGainControl: AutomaticGainControl? = null
+
+fun releaseAudioEffects() {
+    try { noiseSuppressor?.release() } catch (_: Exception) {}
+    try { automaticGainControl?.release() } catch (_: Exception) {}
+    noiseSuppressor = null
+    automaticGainControl = null
+}
     val chunk = ShortArray(1600)
     val pre = java.util.ArrayDeque<ShortArray>()
     val clip = ByteArrayOutputStream()
@@ -267,6 +278,7 @@ private fun wakeLoop() {
         try {
             if (paused || speaking || busy) {
                 try { ar?.stop() } catch (_: Exception) {}
+                releaseAudioEffects()
                 ar?.release()
                 ar = null
 
@@ -303,6 +315,25 @@ private fun wakeLoop() {
                     Thread.sleep(1500)
                     continue
                 }
+                try {
+    if (NoiseSuppressor.isAvailable()) {
+        noiseSuppressor = NoiseSuppressor.create(a.audioSessionId)?.apply {
+            enabled = true
+        }
+    }
+} catch (e: Exception) {
+    android.util.Log.w("VictorAudio", "Noise suppression unavailable", e)
+}
+
+try {
+    if (AutomaticGainControl.isAvailable()) {
+        automaticGainControl = AutomaticGainControl.create(a.audioSessionId)?.apply {
+            enabled = true
+        }
+    }
+} catch (e: Exception) {
+    android.util.Log.w("VictorAudio", "Automatic gain control unavailable", e)
+}
 
                 a.startRecording()
                 ar = a
@@ -393,6 +424,7 @@ private fun wakeLoop() {
         }
     }
 
+    releaseAudioEffects()
     try { ar?.stop() } catch (_: Exception) {}
     ar?.release()
 }
